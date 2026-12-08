@@ -136,7 +136,7 @@ function render() {
     refunds: 'Refund policy', dmca: 'Copyright', 'content-policy': 'Content policy',
     support: 'Contact and support', models: 'AI models and providers', [familyReviewSlug]: 'Photo review',
   }[slug] ?? 'Page not found');
-  document.title = pageTitle + ' | Santa Studio';
+  document.title = pageTitle + ' | From Selfie or Family Photo';
   app.innerHTML = renderPage(slug, tool, selected, session, loginChallenge);
   if (tool && tool.kind !== 'video') {
     renderSelection();

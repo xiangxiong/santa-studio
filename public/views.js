@@ -64,7 +64,9 @@ function icon(type) {
 
 function header(session) {
   return `<header class="site-header">
-    <a class="brand" href="/"><img src="/assets/icon.svg" alt="" width="40" height="40"><span>Santa Studio</span></a>
+    <a class="brand" href="/"><img src="/assets/icon.svg" alt="Christmas PFP logo" width="40" height="40">
+   <span>Christmas PFP<small>AI Christmas Photo Generator</small></span>
+    </a>
     <nav aria-label="Main navigation">
       <a class="nav-wide" href="/#templates">Templates</a>
       ${tools.slice(0, 4).map(t => `<a class="nav-wide" href="/${t.slug}">${t.nav}</a>`).join('')}
