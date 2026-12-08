@@ -20,7 +20,7 @@ function kindName(kind) {
   if (/doorbell|ring.camera/.test(kind)) return 'doorbell';
   if (/sweater/.test(kind)) return 'sweater';
   if (/^santa$|add.santa/.test(kind)) return 'santa';
-  if (/avatar|pfp/.test(kind)) return 'avatar';
+  if (/avatar|pfp|anime/.test(kind)) return 'avatar';
   return 'photo';
 }
 

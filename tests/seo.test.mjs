@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import worker from '../cloudflare.mjs';
 import { tools } from '../public/catalog.js';
+import { escape } from '../public/views.js';
 import { indexableRoutes } from '../public/seo.js';
 
 const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url));
@@ -61,20 +62,22 @@ function parseJsonLd(html) {
   return JSON.parse(match[1]);
 }
 
-test('server.mjs serves SSR HTML, per-route SEO meta, robots.txt, sitemap.xml, and real 404s', async t => {
+test('server.mjs serves SSR HTML, per-route SEO meta, PFP gallery, Anime PFP page, robots.txt, sitemap.xml, and real 404s', async t => {
   const origin = await startDemoServer(t);
 
   const homeResponse = await fetch(origin + '/');
   assert.equal(homeResponse.status, 200);
   assert.match(homeResponse.headers.get('content-type') || '', /^text\/html/);
   const homeHtml = await homeResponse.text();
+  assert.match(homeHtml, /<title>AI Christmas Photo Generator[^<]*\| Christmas PFP<\/title>/);
   assert.match(homeHtml, /<h1>AI Christmas Photo Generator<\/h1>/);
   assert.match(homeHtml, /<link rel="canonical" href="https:\/\/rapvideo\.tech\/">/);
   assert.match(homeHtml, /<meta name="robots" content="index, follow">/);
+  assert.match(homeHtml, /<meta property="og:site_name" content="Christmas PFP">/);
   assert.match(homeHtml, /<meta property="og:image" content="https:\/\/rapvideo\.tech\/assets\/art-1\.webp">/);
   assert.match(homeHtml, /<meta name="twitter:card" content="summary_large_image">/);
   const homeSchema = parseJsonLd(homeHtml);
-  assert.ok(homeSchema['@graph'].some(item => item['@type'] === 'Organization'));
+  assert.ok(homeSchema['@graph'].some(item => item['@type'] === 'Organization' && item.name === 'Christmas PFP'));
   assert.ok(homeSchema['@graph'].some(item => item['@type'] === 'FAQPage'));
 
   const seenDescriptions = new Set();
@@ -82,7 +85,7 @@ test('server.mjs serves SSR HTML, per-route SEO meta, robots.txt, sitemap.xml, a
     const response = await fetch(`${origin}/${tool.slug}?template=test-param`);
     assert.equal(response.status, 200, `${tool.slug} should return 200`);
     const html = await response.text();
-    assert.match(html, new RegExp(`<h1>${tool.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h1>`));
+    assert.match(html, new RegExp(`<h1>${escape(tool.title).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h1>`));
     assert.match(html, new RegExp(`<link rel="canonical" href="https://rapvideo\\.tech/${tool.slug}">`));
     const descMatch = html.match(/<meta name="description" content="([^"]+)">/);
     assert.ok(descMatch, `${tool.slug} should have meta description`);
@@ -96,6 +99,21 @@ test('server.mjs serves SSR HTML, per-route SEO meta, robots.txt, sitemap.xml, a
       assert.ok(schema['@graph'].some(item => item['@type'] === 'VideoObject'));
     }
   }
+
+  const addSantaHtml = await (await fetch(origin + '/add-santa-to-photo')).text();
+  assert.match(addSantaHtml, /<title>Add Santa to Your Photo – In Your Own Room, No Cutouts \| Christmas PFP<\/title>/);
+  assert.match(addSantaHtml, /Do I lose my credit or free photo if a generation fails\?/);
+
+  const pfpMakerHtml = await (await fetch(origin + '/christmas-pfp-maker')).text();
+  assert.match(pfpMakerHtml, /Cute Christmas PFP ideas/);
+  assert.match(pfpMakerHtml, /Anime Christmas PFP ideas/);
+  assert.match(pfpMakerHtml, /Cat &amp; pet Christmas PFP ideas/);
+  assert.match(pfpMakerHtml, /Matching Christmas PFP ideas/);
+  assert.match(pfpMakerHtml, /Aesthetic Christmas PFP ideas/);
+
+  const animeHtml = await (await fetch(origin + '/christmas-anime-pfp')).text();
+  assert.match(animeHtml, /<h1>Christmas Anime PFP Maker – Holiday Anime Profile Pictures<\/h1>/);
+  assert.match(animeHtml, /8 styles/);
 
   for (const noindexPath of ['/login', '/admin/family-review', '/support?result=123']) {
     const response = await fetch(origin + noindexPath);
@@ -131,6 +149,7 @@ test('server.mjs serves SSR HTML, per-route SEO meta, robots.txt, sitemap.xml, a
   assert.equal(sitemapResponse.status, 200);
   assert.match(sitemapResponse.headers.get('content-type') || '', /^application\/xml/);
   const sitemapXml = await sitemapResponse.text();
+  assert.equal(indexableRoutes.length, 19);
   for (const route of indexableRoutes) {
     assert.ok(sitemapXml.includes(`<loc>https://rapvideo.tech${route.path}</loc>`), `sitemap missing ${route.path}`);
   }
@@ -138,7 +157,7 @@ test('server.mjs serves SSR HTML, per-route SEO meta, robots.txt, sitemap.xml, a
   assert.equal(sitemapXml.includes('/admin/family-review'), false);
 });
 
-test('cloudflare.mjs Worker renders SSR pages, robots.txt, sitemap.xml, and 404s', async () => {
+test('cloudflare.mjs Worker renders SSR pages, Anime PFP, robots.txt, sitemap.xml, and 404s', async () => {
   const env = {
     PUBLIC_ORIGIN: publicOrigin,
     ASSETS: {
@@ -151,8 +170,14 @@ test('cloudflare.mjs Worker renders SSR pages, robots.txt, sitemap.xml, and 404s
   const pfp = await worker.fetch(new Request('https://rapvideo.tech/christmas-pfp-maker'), env);
   assert.equal(pfp.status, 200);
   const pfpHtml = await pfp.text();
-  assert.match(pfpHtml, /<h1>Christmas PFP – AI Holiday Profile Picture<\/h1>/);
+  assert.match(pfpHtml, /<h1>Christmas PFP Maker – Cute, Anime, Cat &amp; Aesthetic Avatars<\/h1>/);
   assert.match(pfpHtml, /<link rel="canonical" href="https:\/\/rapvideo\.tech\/christmas-pfp-maker">/);
+
+  const anime = await worker.fetch(new Request('https://rapvideo.tech/christmas-anime-pfp'), env);
+  assert.equal(anime.status, 200);
+  const animeHtml = await anime.text();
+  assert.match(animeHtml, /<h1>Christmas Anime PFP Maker – Holiday Anime Profile Pictures<\/h1>/);
+  assert.match(animeHtml, /<link rel="canonical" href="https:\/\/rapvideo\.tech\/christmas-anime-pfp">/);
 
   const notFound = await worker.fetch(new Request('https://rapvideo.tech/unknown-route'), env);
   assert.equal(notFound.status, 404);
@@ -165,7 +190,9 @@ test('cloudflare.mjs Worker renders SSR pages, robots.txt, sitemap.xml, and 404s
 
   const sitemap = await worker.fetch(new Request('https://rapvideo.tech/sitemap.xml'), env);
   assert.equal(sitemap.status, 200);
-  assert.match(await sitemap.text(), /<loc>https:\/\/rapvideo\.tech\/add-santa-to-ring-doorbell<\/loc>/);
+  const sitemapXml = await sitemap.text();
+  assert.match(sitemapXml, /<loc>https:\/\/rapvideo\.tech\/christmas-anime-pfp<\/loc>/);
+  assert.match(sitemapXml, /<loc>https:\/\/rapvideo\.tech\/add-santa-to-ring-doorbell<\/loc>/);
 
   const asset = await worker.fetch(new Request('https://rapvideo.tech/assets/art-1.webp'), env);
   assert.equal(await asset.text(), 'asset:/assets/art-1.webp');

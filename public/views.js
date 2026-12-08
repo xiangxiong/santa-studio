@@ -8,10 +8,10 @@ export const familyReviewSlug = 'admin/family-review';
 const allStyles = [...new Map(categories.flatMap(group => group.styles).map(style => [style.id, style])).values()];
 export const landing = {
   kind: 'home', title: 'AI Christmas Photo Generator', defaultRatio: '3:4', styles: allStyles, max: 1,
-  cta: 'Create My Christmas Photo', hero: [0, 1],
-  eyebrow: 'A little Christmas magic, made personal',
-  description: 'Turn everyday photos into personalized Christmas memories. Bring family portraits together, create a festive profile picture, or add Santa to your own home scene. All from the photos you already have.',
-  highlights: ['Made from photos you already have', 'No prompt writing · Private generation', 'First photo free'],
+  cta: 'Create Holiday Photo', hero: [0, 1],
+  eyebrow: 'Real portraits & room edits from photos you already have',
+  description: 'Merge separate selfies into one family Christmas portrait, place Santa naturally inside your own living room, or make a custom 1:1 holiday PFP—with no prompt writing.',
+  highlights: ['Combine up to 4 separate photos', 'Edit your real room or porch camera', 'First photo free · No subscription'],
 };
 const artDimensions = {
   0: [553, 310], 1: [554, 310], 2: [553, 310], 3: [553, 309], 4: [554, 309], 5: [553, 309],
@@ -23,13 +23,15 @@ function artAttrs(id) {
   const dims = artDimensions[id];
   return dims ? ` width="${dims[0]}" height="${dims[1]}"` : '';
 }
-const doorStyle = { id: 'doorbell-camera', name: 'Santa on Doorbell Camera', kind: 'doorbell', art: 15, limit: 1 };
+const doorStyle = { id: 'doorbell-camera', name: 'Doorbell Camera', kind: 'doorbell', art: 15, limit: 1 };
 export const toolLookup = Object.fromEntries(tools.map(tool => [tool.slug, tool]));
 export const packs = [
   { id: 'photo-1', title: '1 Photo', qty: 1, price: '$1.99', tag: 'Single purchase' },
   { id: 'photo-3', title: '3 Photos', qty: 3, price: '$4.99', tag: 'Most popular' },
   { id: 'photo-12', title: '12 Photos', qty: 12, price: '$9.90', tag: 'Best value' },
 ];
+
+const isPfpKind = kind => kind === 'avatar' || kind === 'anime';
 
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -44,10 +46,11 @@ export function getTool(slug) {
 
 export function sectionsFor(tool) {
   if (tool.kind === 'home') return categories;
-  if (tool.kind === 'avatar') {
-    return tool.categories.slice(1).map(name => ({
+  if (isPfpKind(tool.kind)) {
+    const groups = tool.categories.slice(1);
+    return groups.map(name => ({
       name, styles: tool.styles.filter(style => style.kind === name),
-    }));
+    })).filter(group => group.styles.length);
   }
   if (tool.kind === 'family' || tool.kind === 'card') {
     return categories.slice(0, tool.kind === 'family' ? 4 : 5).map(group => ({
@@ -74,8 +77,8 @@ function icon(type) {
 
 function header(session) {
   return `<header class="site-header">
-    <a class="brand" href="/"><img src="/assets/icon.svg" alt="Santa Studio logo" width="40" height="40">
-   <span>Santa Studio<small>AI Christmas Photo Generator</small></span>
+    <a class="brand" href="/"><img src="/assets/icon.svg" alt="Christmas PFP logo" width="40" height="40">
+   <span>Christmas PFP<small>AI Christmas Photo Generator</small></span>
     </a>
     <nav aria-label="Main navigation">
       <a class="nav-wide" href="/#templates">Templates</a>
@@ -91,7 +94,7 @@ function header(session) {
 
 function footer() {
   return `<footer class="site-footer">
-    <p><a href="/" class="brand"><img src="/assets/icon.svg" width="34" height="34" alt="">Santa Studio</a></p>
+    <p><a href="/" class="brand"><img src="/assets/icon.svg" width="34" height="34" alt="">Christmas PFP</a></p>
     <nav aria-label="Tools">${tools.map(t => `<a href="/${t.slug}">${t.nav}</a>`).join('')}</nav>
     <nav aria-label="Policies">
       <a href="/support">Contact support</a><a href="/support?topic=report">Report content</a><a href="/models">AI models</a>
@@ -101,7 +104,7 @@ function footer() {
   </footer>`;
 }
 
-function pair(art, captions = ['Your original photo', 'Your Christmas portrait']) {
+function pair(art, captions = ['Original snapshot', 'Finished holiday portrait']) {
   return `<div class="hero-pair"><figure><img src="${artwork(art[0])}" alt="${escape(captions[0])}"${artAttrs(art[0])}><figcaption>${escape(captions[0])}</figcaption></figure>
     <span aria-hidden="true">→</span>
     <figure><img src="${artwork(art[1])}" alt="${escape(captions[1])}"${artAttrs(art[1])}><figcaption>${escape(captions[1])}</figcaption></figure></div>`;
@@ -120,18 +123,20 @@ function styleCard(style, selected) {
 function stylePicker(tool, selected) {
   const sections = sectionsFor(tool);
   if (!sections.length) return '';
-  const tabs = tool.kind === 'avatar' ? ['All', ...sections.map(group => group.name)] : sections.map(group => group.name);
-  const first = tool.kind === 'avatar' ? 'All' : sections.find(group => group.styles.some(style => style.id === selected))?.name;
+  const pfp = isPfpKind(tool.kind);
+  const tabs = pfp && sections.length > 1 ? ['All', ...sections.map(group => group.name)] : sections.map(group => group.name);
+  const first = pfp && sections.length > 1 ? 'All' : sections.find(group => group.styles.some(style => style.id === selected))?.name;
   const title = {
-    family: 'Choose a family template', couple: 'Choose a Christmas couple scene', pet: 'Choose a Christmas pet scene',
-    sweater: 'Choose an ugly Christmas sweater style', card: 'Choose a photo style for your Christmas card',
-  }[tool.kind] || 'Choose a style';
-  return `${heading(1, tool.kind === 'home' ? 'Choose your Christmas style' : title, `${tool.styles.length} styles`)}
-    ${tool.kind !== 'home' ? `<p class="panel-note">${tool.note ?? 'Pick an example to see how this style looks.'}</p>` : ''}
-    ${tabs.length > 1 ? `<div class="category-tabs" role="tablist" aria-label="Browse Christmas templates by category">
+    family: 'Pick a family scene', couple: 'Pick a couple holiday scene', pet: 'Pick a pet portrait scene',
+    sweater: 'Pick an ugly sweater pattern', card: 'Pick a greeting card scene',
+    avatar: 'Pick a Christmas PFP style', anime: 'Pick an anime Christmas PFP style',
+  }[tool.kind] || 'Pick a holiday style';
+  return `${heading(1, tool.kind === 'home' ? 'Choose a holiday scene' : title, `${tool.styles.length} styles`)}
+    ${tool.kind !== 'home' ? `<p class="panel-note">${tool.note ?? 'Select a preset preview below before uploading.'}</p>` : ''}
+    ${tabs.length > 1 ? `<div class="category-tabs" role="tablist" aria-label="Filter holiday styles by category">
       ${tabs.map(name => `<button type="button" role="tab" data-tab="${name}" aria-selected="${name === first}">${name}</button>`).join('')}
       </div>` : ''}
-    <div class="style-strip" id="style-strip" role="region" aria-label="Scroll through Christmas styles by category" tabindex="0">
+    <div class="style-strip" id="style-strip" role="region" aria-label="Browse holiday styles by category" tabindex="0">
       ${sections.map(group => `<section class="style-group" data-group="${group.name}">
         ${sections.length > 1 ? `<h3>${group.name}</h3>` : ''}
         <div class="style-grid">${group.styles.map(style => styleCard(style, selected)).join('')}</div></section>`).join('')}
@@ -141,12 +146,13 @@ function stylePicker(tool, selected) {
 
 function upload(tool, step) {
   const title = {
-    family: 'Upload family photos', couple: 'Upload your couple photos', card: 'Upload the portrait reference photos',
-    pet: 'Upload one clear pet photo', santa: 'Upload your original photo', sweater: 'Upload one clear photo of yourself',
-    doorbell: 'Upload a doorbell camera screenshot',
+    family: 'Upload family portraits', couple: 'Upload couple photos', card: 'Upload card portrait photos',
+    pet: 'Upload one clear pet photo', santa: 'Upload your living room or tree photo', sweater: 'Upload one upper-body photo',
+    doorbell: 'Upload a doorbell camera screenshot', anime: 'Upload your selfie or character portrait',
+    avatar: 'Upload your photo for a 1:1 PFP',
   }[tool.kind] || 'Upload your photos';
   return `${heading(step, title, '<span id="file-count">0/1 selected</span>', 'upload-step')}
-    ${tool.kind !== 'home' ? `<p class="panel-note">${tool.note ?? 'Upload a JPG, PNG or WebP with a clear view of the people or pets in your photo.'}</p>` : ''}
+    ${tool.kind !== 'home' ? `<p class="panel-note">${tool.note ?? 'Upload a JPG, PNG or WebP with clear faces or subjects.'}</p>` : ''}
     <p class="minor" id="file-rules">JPG/PNG/WebP · ≤10 MB each</p>
     <p class="minor" id="balance-line">Your first photo is free.</p>
     <div class="upload-tiles" id="upload-tiles"><div id="uploads" class="uploads"></div>
@@ -156,11 +162,11 @@ function upload(tool, step) {
         <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose source photos" multiple>
       </label>
     </div>
-    <p class="privacy-note">${icon('lock')}<span>Use photos you have permission to submit, and get consent from everyone shown or their legal guardians. <a href="/content-policy">Content safety policy</a> · <a href="/privacy">Privacy</a></span></p>
+    <p class="privacy-note">${icon('lock')}<span>Only submit photos you have permission to use, with consent from everyone shown or their legal guardians. <a href="/content-policy">Content safety policy</a> · <a href="/privacy">Privacy</a></span></p>
     <details class="option-box optional-details">
       <summary>${tool.kind === 'santa' ? 'Optional placement details' : 'Optional photo details'}</summary>
       <label class="sr-only" for="details">Optional photo details</label>
-      <textarea id="details" name="details" rows="3" maxlength="300" placeholder="Anything you would like the photo to include?"></textarea>
+      <textarea id="details" name="details" rows="3" maxlength="300" placeholder="${tool.kind === 'santa' ? 'e.g. Have Santa stand to the left of the Christmas tree' : 'Anything specific you would like the portrait to include?'}"></textarea>
       <span class="minor char-count" id="details-count">0/300</span>
     </details>`;
 }
@@ -180,10 +186,10 @@ function imageEditor(tool, style, search = '') {
     <div class="studio-controls">
       ${showPicker ? `<div class="style-panel">${stylePicker(tool, style.id)}</div>` : ''}
       <div class="action-panel">${upload(tool, step)}
-      ${heading(step + 1, tool.kind === 'home' ? 'Create your Christmas photo' : 'Create your photo', '2K quality by default')}
+      ${heading(step + 1, tool.kind === 'home' ? 'Generate your holiday photo' : 'Generate your photo', '2K quality by default')}
       <details class="option-box settings" id="settings"><summary id="settings-label">Advanced image settings · ${tool.defaultRatio} · 2K</summary>${ratioPicker(tool)}</details>
       <p class="minor" id="available-credit">Your first 2K photo is free. · Fixed 2K output.</p>
-      <p class="free-note"><strong id="free-note-label">FREE START:</strong> <span id="free-note-detail">Your first photo includes a small watermark. Photo packs unlock more watermark-free portraits.</span></p>
+      <p class="free-note"><strong id="free-note-label">FREE START:</strong> <span id="free-note-detail">Your first photo includes a small watermark. Photo packs unlock watermark-free 2K downloads.</span></p>
       <p class="model-notice"><strong>Image model</strong> <span data-current-model="image" aria-live="polite">Checking the current image model…</span> <a href="/models">Model details</a></p>
       <p class="model-notice" id="local-preview-note" hidden>The browser preview adds simple seasonal effects to your uploaded photo.</p>
       <p class="model-notice" id="family-review-note" hidden>A reviewer checks your source photos before generation and the finished photo before download.</p>
@@ -200,9 +206,10 @@ function imageEditor(tool, style, search = '') {
 }
 
 function preview(tool, style) {
+  const pfp = isPfpKind(tool.kind);
   return `<aside class="studio-preview" id="result" aria-label="Result preview">
-    <div class="preview-header"><p id="preview-eyebrow">${tool.kind === 'video' ? 'Santa video example' : 'Template example'}</p><h2 id="preview-name">${tool.kind === 'video' ? 'A message from Santa' : escape(style.name)}</h2></div>
-    <div id="preview-media" class="preview-media ${tool.kind === 'avatar' ? 'circle-preview' : ''}" style="--ratio:${tool.defaultRatio.replace(':', '/')}">
+    <div class="preview-header"><p id="preview-eyebrow">${tool.kind === 'video' ? 'Santa video example' : pfp ? 'Circular PFP preview' : 'Template example'}</p><h2 id="preview-name">${tool.kind === 'video' ? 'A message from Santa' : escape(style.name)}</h2></div>
+    <div id="preview-media" class="preview-media ${pfp ? 'circle-preview' : ''}" style="--ratio:${tool.defaultRatio.replace(':', '/')}">
       <img src="${artwork(tool.kind === 'video' ? 11 : style.art)}" alt="${tool.kind === 'video' ? 'Santa in a Christmas workshop' : escape(style.name)}"${artAttrs(tool.kind === 'video' ? 11 : style.art)}>
     </div>
     <div id="result-actions" class="result-actions" hidden>
@@ -252,7 +259,7 @@ function videoEditor(tool) {
 }
 
 function heroCopy(tool) {
-  return `<p class="eyebrow">${tool.eyebrow}</p><h1>${tool.title}</h1><p class="hero-description">${tool.description}</p>`;
+  return `<p class="eyebrow">${escape(tool.eyebrow)}</p><h1>${escape(tool.title)}</h1><p class="hero-description">${escape(tool.description)}</p>`;
 }
 
 function homeHero(tool, style, search = '') {
@@ -267,37 +274,73 @@ function homeHero(tool, style, search = '') {
 function toolHero(tool, style, search = '') {
   const art = tool.hero;
   const kind = tool.kind;
-  const name = kind === 'santa' ? 'Add Santa to Photo' : kind === 'video' ? 'Personalized Santa Video' : tool.title.replace(/ Generator$| Maker$/g, '');
+  const pfp = isPfpKind(kind);
+  const name = kind === 'santa' ? 'Add Santa to Your Photo' : kind === 'video' ? 'Personalized Santa Video' : tool.title.split(' – ')[0];
   const media = kind === 'video' ? `<figure class="video-example">
     <video controls playsinline preload="none" poster="${artwork(11)}" src="/assets/santa-preview.webm"></video>
     <figcaption>Preview of the Santa character and Christmas setting</figcaption></figure>`
-    : art.length === 2 ? pair(art, kind === 'family' ? ['Your family photo', 'Christmas family portrait']
-      : kind === 'doorbell' ? ['Original camera photo', 'With Santa added'] : ['Before', 'After'])
+    : art.length === 2 ? pair(art, kind === 'family' ? ['Original snapshot', 'Merged family portrait']
+      : kind === 'doorbell' ? ['Original porch camera frame', 'Santa on porch camera']
+      : kind === 'santa' ? ['Your original living room', 'With Santa added naturally'] : ['Before', 'After'])
     : art.map((id, index) => `<img src="${artwork(id)}" alt="${escape(`${name} sample ${index + 1}`)}"${artAttrs(id)}>`).join('');
-  const cta = kind === 'avatar' ? 'Choose a Style &amp; Create' : tool.cta;
+  const cta = pfp ? 'Browse Styles &amp; Generate' : tool.cta;
   const brochure = `<div class="tool-hero"><div class="tool-copy">${heroCopy(tool)}
-      <a class="button primary" href="#${kind === 'avatar' ? 'pfp-studio' : 'tool-studio'}">${cta}</a>
+      <a class="button primary" href="#${pfp ? 'pfp-studio' : 'tool-studio'}">${cta}</a>
       ${tool.highlights ? `<div class="trust-row">${tool.highlights.map(item => `<span>${icon('check')}${item}</span>`).join('')}</div>` : ''}
-      ${kind === 'doorbell' ? '<p class="doorbell-note">Use a still image from a doorbell or security camera. Santa Studio is an independent photo editor.</p>' : ''}
+      ${kind === 'doorbell' ? '<p class="doorbell-note">Works with saved screenshots from Ring, Nest, Arlo and other porch cameras. Christmas PFP is an independent editor.</p>' : ''}
     </div>
     <div class="tool-art ${art.length > 2 ? 'tiles' : ''}">${media}</div>
   </div>`;
-  return `<div class="hero-band tool-band"><section class="tool-frame ${kind}-frame ${['family', 'video', 'avatar'].includes(kind) ? '' : 'seasonal-frame'}">
-    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">AI Christmas Photo Generator</a> / ${kind === 'doorbell' ? '<a href="/add-santa-to-photo">Add Santa to Photo</a> / Doorbell Camera' : name}</nav>
+  const frameClass = pfp ? 'avatar-frame' + (kind === 'anime' ? ' anime-frame' : '') : `${kind}-frame ${['family', 'video'].includes(kind) ? '' : 'seasonal-frame'}`;
+  const breadcrumbTrail = kind === 'doorbell'
+    ? '<a href="/add-santa-to-photo">Add Santa to Photo</a> / Doorbell Camera'
+    : kind === 'anime'
+      ? '<a href="/christmas-pfp-maker">Christmas PFP Maker</a> / Anime PFP'
+      : name;
+  return `<div class="hero-band tool-band"><section class="tool-frame ${frameClass}">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">AI Christmas Photo Generator</a> / ${breadcrumbTrail}</nav>
     ${brochure}
-    ${kind === 'avatar' ? '<div class="pfp-intro" id="pfp-studio"><p class="eyebrow">Choose · upload · create</p><h2>Choose a Christmas PFP template for your own photo</h2><p>Pick a holiday style and upload a selfie to make a personalized square avatar.</p></div>' : ''}
+    ${pfp ? `<div class="pfp-intro" id="pfp-studio"><p class="eyebrow">Pick a look · upload · download 1:1</p><h2>${kind === 'anime' ? 'Create your custom Christmas anime PFP' : 'Turn any curated PFP style into your own avatar'}</h2><p>${kind === 'anime' ? 'Select an anime aesthetic and upload a selfie or character image to export a 2K square icon.' : 'Choose a holiday preset or pick from the curated collections below to generate a personalized square PFP.'}</p></div>` : ''}
     ${tool.kind === 'video' ? videoEditor(tool) : imageEditor(tool, style, search)}
   </section></div>`;
 }
 
+function pfpGallery(tool) {
+  if (!tool?.gallerySections?.length) return '';
+  return `<section class="content-section pfp-gallery" id="pfp-collections">
+    <h2>${tool.kind === 'anime' ? 'Featured anime Christmas PFP styles' : 'Christmas PFP collections you can customize'}</h2>
+    <p>${tool.kind === 'anime' ? 'Preview our favorite anime holiday looks, then load any style directly into the generator above.' : 'Browse cute, anime, cat, matching and aesthetic holiday avatars—then upload your own photo to make it personal.'}</p>
+    ${tool.gallerySections.map(section => `<div class="gallery-section">
+      <div class="gallery-header">
+        <div><h3>${escape(section.heading)}</h3><p>${escape(section.intro)}</p></div>
+        ${section.link ? `<a class="button secondary" href="${section.link.href}">${escape(section.link.label)}</a>` : ''}
+      </div>
+      <div class="gallery-grid">
+        ${section.items.map(item => `<article class="gallery-card">
+          <img loading="lazy" src="${artwork(item.art)}" alt="${escape(item.name)}"${artAttrs(item.art)}>
+          <div class="gallery-card-body">
+            <h4>${escape(item.name)}</h4>
+            <p>${escape(item.caption)}</p>
+            <a class="button secondary" data-resume-template data-style="${item.id}" href="/${tool.slug}?template=${item.id}#pfp-studio">Generate this style</a>
+          </div>
+        </article>`).join('')}
+      </div>
+    </div>`).join('')}
+  </section>`;
+}
+
 function discovery() {
+  const featured = [
+    { slug: '#studio', title: 'Solo Holiday Portraits', description: 'Refresh a favorite selfie with warm fireside lighting, winter coats or studio bokeh.', hero: [2], nav: 'Browse portrait styles' },
+    ...tools.filter(t => t.kind !== 'video'),
+  ];
   return `<section class="content-section discovery">
-    <h2>What can you create with our AI Christmas Photo Generator?</h2>
-    <p>Pick a scene and use a favorite photo, or bring a few separate portraits together in one holiday picture.</p>
+    <h2>Everything you can create from photos you already have</h2>
+    <p>Start with an everyday snapshot—keep your real room, merge separate family portraits, or crop a crisp 1:1 holiday avatar.</p>
     <div class="discovery-grid">
-      ${[{ slug: '#studio', title: 'Christmas Portraits', description: 'Turn a regular selfie into a festive studio portrait.', hero: [2], nav: 'Choose a portrait style' }, ...tools.filter(t => t.kind !== 'video')].map(t => {
+      ${featured.map(t => {
         const artId = t.hero.at(-1);
-        const headingText = t.title.replace(/^AI /, '').replace(/ Generator$/, '');
+        const headingText = t.title.split(' – ')[0];
         return `<article>
         <img loading="lazy" src="${artwork(artId)}" alt="${escape(`${headingText} preview`)}"${artAttrs(artId)}><div><h3>${headingText}</h3><p>${t.description}</p><a href="${t.slug.startsWith('#') ? t.slug : '/' + t.slug}">${t.nav}</a></div></article>`;
       }).join('')}
@@ -308,74 +351,74 @@ function discovery() {
 function templatesBlock() {
   const route = { santa: 'add-santa-to-photo', doorbell: 'add-santa-to-ring-doorbell', family: 'ai-christmas-family-photo', sweater: 'ugly-christmas-sweater-photo' };
   const picked = [...categories[5].styles, categories[2].styles.at(-1), ...categories[6].styles];
-  return `<section class="content-section" id="templates"><h2>${new Date().getFullYear()} Christmas photo templates</h2>
-    <p>Choose a template to open its matching editor.</p><div class="template-grid">
-      ${picked.map(t => `<a href="/${route[t.kind]}?template=${t.id}#tool-studio"><img loading="lazy" src="${artwork(t.art)}" alt="${escape(`${t.name} Christmas photo template`)}"${artAttrs(t.art)}><strong>${t.name}</strong><span>Use this template</span></a>`).join('')}
+  return `<section class="content-section" id="templates"><h2>${new Date().getFullYear()} Holiday scenes &amp; room edits</h2>
+    <p>Jump straight into an editor preloaded with your chosen scene.</p><div class="template-grid">
+      ${picked.map(t => `<a href="/${route[t.kind]}?template=${t.id}#tool-studio"><img loading="lazy" src="${artwork(t.art)}" alt="${escape(`${t.name} holiday template`)}"${artAttrs(t.art)}><strong>${t.name}</strong><span>Open in editor</span></a>`).join('')}
     </div></section>`;
 }
 
 function comparisons() {
-  return `<section class="content-section"><h2>Before &amp; After Christmas Photos</h2><p>See how a regular photo can become a scene for the holidays.</p>
-    <div class="compare-grid">${[[18, 21, 'Christmas Couple Portrait'], [0, 1, 'Christmas Family Portrait'], [19, 22, 'Christmas Pet Portrait']]
-      .map(([a, b, title]) => `<article>${pair([a, b], ['Before', 'After'])}<h3>${title}</h3></article>`).join('')}</div></section>`;
+  return `<section class="content-section"><h2>Before &amp; After Holiday Transformations</h2><p>Compare everyday reference snapshots with finished seasonal portraits.</p>
+    <div class="compare-grid">${[[18, 21, 'Two-Person Holiday Portrait'], [0, 1, 'Merged Family Christmas Scene'], [19, 22, 'Dog & Cat Holiday Portrait']]
+      .map(([a, b, title]) => `<article>${pair([a, b], ['Original photo', 'Holiday result'])}<h3>${title}</h3></article>`).join('')}</div></section>`;
 }
 
 function photoGuide() {
   return `<section class="content-section photo-guide">
-    <h2>Make AI Christmas Photos from a Selfie or Family Picture</h2>
-    <p>Start with a photo you already have. Choose a style based on who you want in the finished picture.</p>
+    <h2>Choose the right holiday editor for your photos</h2>
+    <p>No prompt writing required—pick an editor matched to the photos sitting in your camera roll.</p>
     <div class="process-grid">
-      <article><h3>Christmas photos from a selfie</h3><p>Use a clear view of your face and choose one of the single-person scenes.</p><a href="#studio">Choose a photo style</a></article>
-      <article><h3>Christmas family portraits</h3><p>Use one group picture or a separate portrait for each person when the template supports it.</p><a href="/ai-christmas-family-photo">Open the family studio</a></article>
-      <article><h3>Keep your original scene</h3><p>Add Santa to a favorite room, family picture or photo of the Christmas tree.</p><a href="/add-santa-to-photo">Open the Add Santa editor</a></article>
+      <article><h3>Edit your real living room</h3><p>Keep your actual Christmas tree, sofa and family in place while inviting Santa into open space.</p><a href="/add-santa-to-photo">Open Add Santa to Photo</a></article>
+      <article><h3>Combine separate family shots</h3><p>Merge up to four individual portraits or one group picture into a unified 3- or 4-person holiday scene.</p><a href="/ai-christmas-family-photo">Open Family Portrait Maker</a></article>
+      <article><h3>Square avatars &amp; anime PFPs</h3><p>Browse cute, cat, matching and anime holiday avatar themes ready for 1:1 circular social crops.</p><a href="/christmas-anime-pfp">Try Anime Christmas PFP</a></article>
     </div>
-    <div class="format-guide"><div><h3>Christmas photo or profile picture?</h3><p>A portrait gives you more room for a holiday scene. The profile picture tool uses a square format for a closer crop.</p></div><a class="button secondary" href="/christmas-pfp-maker">Explore Christmas PFP styles</a></div>
+    <div class="format-guide"><div><h3>Looking for a square profile picture instead of a card?</h3><p>Portrait templates leave room for full rooms and printable 5 × 7 cards, while our PFP makers focus tightly on centered 1:1 circular icons.</p></div><a class="button secondary" href="/christmas-pfp-maker">Browse Christmas PFP styles</a></div>
   </section>`;
 }
 
 function familyGuide() {
   return `<section class="content-section family-guide">
-    <div><h2>Turn a Family Photo into a Christmas Portrait</h2>
-      <p>Choose a scene for three or four people. Start with a group photo or upload separate reference portraits if the template allows them.</p>
-      <a class="button primary" href="/ai-christmas-family-photo">Create a Family Christmas Portrait</a>
+    <div><h2>Merge separate portraits into one Christmas family photo</h2>
+      <p>Even if relatives live in different cities, upload individual portraits for 3- or 4-person scenes—or start from one group snapshot.</p>
+      <a class="button primary" href="/ai-christmas-family-photo">Build a Family Portrait</a>
     </div>
-    ${pair([0, 1], ['Your family photo', 'Christmas family portrait'])}
+    ${pair([0, 1], ['Reference snapshot', 'Finished family portrait'])}
   </section>`;
 }
 
 function process() {
-  return `<section class="content-section process"><h2>How It Works</h2><div class="process-grid">
-    <article><span>✓</span><h3>Choose a Christmas style</h3><p>Pick a scene that fits the people, pets or moments in your photo.</p></article>
-    <article><span>2</span><h3>Upload your photo</h3><p>Use one group photo or separate portraits where your template supports them.</p></article>
-    <article><span>3</span><h3>Generate and download</h3><p>Select a format and save your personalized result.</p></article>
+  return `<section class="content-section process"><h2>Three simple steps</h2><div class="process-grid">
+    <article><span>1</span><h3>Pick a scene or avatar style</h3><p>Choose a setting tailored to your subject count, room layout or square profile icon.</p></article>
+    <article><span>2</span><h3>Upload existing photos</h3><p>Use one snapshot or combine separate portraits—JPG, PNG and WebP up to 10 MB each.</p></article>
+    <article><span>3</span><h3>Preview &amp; save in 2K</h3><p>Check your composition, print a 5 × 7 PDF card or download your watermark-free image.</p></article>
   </div></section>`;
 }
 
 function pricing() {
   return `<section id="pricing" class="content-section pricing">
-    <h2>Simple Christmas photo packs</h2>
-    <p data-photo-checkout-only>Start with one free photo. Choose a pack to create additional watermark-free 2K photos.</p>
+    <h2>One-time holiday photo packs</h2>
+    <p data-photo-checkout-only>Try your first photo free with a small watermark. Unlock watermark-free 2K downloads only when you want more.</p>
     <p id="pricing-unavailable" hidden></p>
     <div id="pricing-grid" class="pricing-grid">
       ${packs.map((p, i) => `<article class="price-card ${i === 1 ? 'selected' : ''}" data-plan-card="${p.id}">
         <span class="price-tag">${p.tag}</span><h3>${p.title}</h3>
-        <p>Turn the photos you already have into Christmas portraits.</p><p class="price">${p.price}</p>
+        <p>Use across all portrait, room, card and PFP editors.</p><p class="price">${p.price}</p>
         <p class="minor">${p.title.toLowerCase()} · fixed 2K</p>
-        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Access to all Christmas photo templates</li><li>Individual, couple, family and pet portraits</li><li>Combine multiple reference photos</li><li>Valid for 365 days</li></ul>
+        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Works on portraits, rooms &amp; 1:1 PFPs</li><li>Combine up to 4 separate photos</li><li>Failed generations refund credits</li><li>Credits valid for 365 days</li></ul>
         <div class="price-actions" data-photo-checkout-only><button class="button secondary" type="button" data-plan="${p.id}" aria-pressed="${i === 1}">${i === 1 ? 'Selected' : 'Select plan'}</button><button class="button primary" type="button" data-buy="${p.id}">Buy</button></div>
       </article>`).join('')}
     </div>
-    <p class="minor"><span data-photo-checkout-only>One-time payment. No subscription. </span><a href="/refunds">Refund information</a> · <a href="/models">Current generation models</a></p>
+    <p class="minor"><span data-photo-checkout-only>One-time payment. No recurring subscription. </span><a href="/refunds">Refund policy</a> · <a href="/models">AI model disclosures</a></p>
   </section>`;
 }
 
 const commonFaqs = [
-  ['How do I create a Christmas photo?', 'Choose a style, upload your own photo and pick the image format. Templates can use a group picture or a set of separate photos.'],
-  ['What photo files can I upload?', 'JPG, PNG and WebP files up to 10 MB each. Use well-lit photos and a clear view of everyone you want in the result.'],
-  ['Is my first photo free?', 'Yes, the first image includes a small watermark. Photo packs add credits for watermark-free images.', 'photo-preview-answer'],
-  ['Where are my photos processed?', 'In local demo mode your effects are rendered in your browser. A configured image or video service processes requests through the local server.'],
-  ['What happens if generation fails?', 'A failed generation returns any reserved credit. You can retry with the same choices.'],
-  ['Can I print a card or make a Santa video?', 'Use the Christmas Card Maker to save a printable card, or Santa Video for a personalized vertical greeting.'],
+  ['How does this AI Christmas photo generator work?', 'Pick a scene or avatar style, upload one or more existing photos (JPG, PNG or WebP up to 10 MB), choose an aspect ratio and generate without writing any prompt.'],
+  ['Can I combine separate photos into one family or couple portrait?', 'Yes. Our 2-, 3- and 4-person scenes let you upload separate individual portraits or one group photo and merge everyone into a single holiday setting.'],
+  ['Is my first Christmas photo really free?', 'Yes. Your first photo is free and includes a small watermark. One-time photo packs ($1.99, $4.99 or $9.90) unlock watermark-free 2K downloads with no subscription.'],
+  ['What happens if a generation fails or misses?', 'Any live generation that fails before delivering an image automatically returns your reserved credit or restores your free trial. You can also guide results using Optional photo details.'],
+  ['Can I keep my own living room and just add Santa?', 'Yes. Open Add Santa to Your Photo to place Santa directly inside your existing room or tree photo with matching lighting and no harsh cutouts.'],
+  ['Can I make square anime PFPs or printable 5 × 7 cards?', 'Yes. Use Christmas PFP Maker or Christmas Anime PFP for 1:1 square avatars, or use Christmas Card Maker to export a printable 5 × 7 inch PDF.'],
 ];
 
 export function faqEntriesFor(tool) {
@@ -397,12 +440,12 @@ function relatedTools(tool) {
   const linked = (tool?.related ?? []).map(slug => toolLookup[slug]).filter(Boolean);
   if (!linked.length) return '';
   return `<section class="content-section discovery related-tools">
-    <h2>More Christmas photo tools</h2>
-    <p>Try another holiday editor using the photos you already have.</p>
+    <h2>More holiday photo &amp; PFP tools</h2>
+    <p>Switch to another dedicated editor using photos you already have.</p>
     <div class="discovery-grid">
       ${linked.map(item => {
         const artId = item.hero.at(-1);
-        const headingText = item.title.replace(/^AI /, '').replace(/ Generator$/, '');
+        const headingText = item.title.split(' – ')[0];
         return `<article>
           <img loading="lazy" src="${artwork(artId)}" alt="${escape(`${headingText} preview`)}"${artAttrs(artId)}>
           <div><h3>${headingText}</h3><p>${item.description}</p><a href="/${item.slug}">${item.nav}</a></div>
@@ -414,8 +457,8 @@ function relatedTools(tool) {
 
 function faq(tool) {
   const questions = faqEntriesFor(tool);
-  return `<section class="content-section faq"><h2>${tool.kind === 'video' ? 'Santa video questions' : `${tool.nav ? tool.nav + ' questions' : 'Christmas photo questions'}`}</h2>
-    <p>Everything you need before you create your first result.</p>
+  return `<section class="content-section faq"><h2>${tool.kind === 'video' ? 'Santa video questions' : `${tool.nav ? tool.nav + ' questions' : 'Frequently asked questions'}`}</h2>
+    <p>Clear answers about photo uploads, sizing, credits and retries.</p>
     ${questions.map(([q, a, id]) => `<details><summary>${q}</summary><p${id ? ` id="${id}"` : ''}>${a}</p></details>`).join('')}
   </section>`;
 }
@@ -433,8 +476,8 @@ export function renderPage(slug, tool, style, session, loginChallenge, search = 
   else if (slug === 'models') body = modelsPage();
   else if (slug === 'support') body = customerSupportPage(search);
   else if (slug === 'pricing') body = `<main>${pricing()}</main>`;
-  else if (tool?.kind === 'home') body = `<main>${homeHero(tool, style, search)}${discovery()}${photoGuide()}${templatesBlock()}${comparisons()}${familyGuide()}${process()}${pricing()}${faq(tool)}</main>`;
-  else if (tool) body = `<main>${toolHero(tool, style, search)}${toolGuide(tool)}${process()}${tool.kind === 'video' ? '' : pricing()}${relatedTools(tool)}${faq(tool)}</main>`;
-  else body = supportPage(slug) || '<main class="support-shell"><article class="support-card"><h1>Page not found</h1><a href="/">Go to Santa Studio</a></article></main>';
+  else if (tool?.kind === 'home') body = `<main>${homeHero(tool, style, search)}${discovery()}${comparisons()}${templatesBlock()}${photoGuide()}${familyGuide()}${process()}${pricing()}${faq(tool)}</main>`;
+  else if (tool) body = `<main>${toolHero(tool, style, search)}${pfpGallery(tool)}${toolGuide(tool)}${process()}${tool.kind === 'video' ? '' : pricing()}${relatedTools(tool)}${faq(tool)}</main>`;
+  else body = supportPage(slug) || '<main class="support-shell"><article class="support-card"><h1>Page not found</h1><a href="/">Go to Christmas PFP</a></article></main>';
   return `${header(session)}${body}${footer()}<button id="back-top" class="back-top" type="button" aria-label="Back to top" hidden>${icon('arrow')}</button>`;
 }

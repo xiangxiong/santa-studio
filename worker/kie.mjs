@@ -116,6 +116,7 @@ function imagePrompt(style, generation) {
   }
   const subject = {
     avatar: 'Create one photorealistic square profile-picture portrait from the supplied photo.',
+    anime: 'Create an anime-style square holiday profile-picture illustration from the supplied photo.',
     santa: 'Edit the supplied photo by placing Santa Claus naturally into the scene.',
     couple: 'Create one staged Christmas portrait of the two people in the supplied photos.',
     card: 'Create one festive Christmas card portrait from the supplied photos.',

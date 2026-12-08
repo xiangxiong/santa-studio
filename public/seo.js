@@ -11,14 +11,14 @@ import {
   styleFor,
 } from './views.js';
 
-const siteName = 'Santa Studio';
+const siteName = 'Christmas PFP';
 const siteTagline = 'AI Christmas Photo Generator';
-const lastUpdatedDate = '2026-12-08';
+const lastUpdatedDate = '2026-12-09';
 
 const staticPages = {
   pricing: {
-    title: 'Christmas Photo Pack Pricing',
-    description: 'View Santa Studio Christmas photo pack pricing. Start with one free photo, or buy 1, 3 or 12 watermark-free 2K photo credits with a one-time payment.',
+    title: 'Holiday Photo Pack Pricing',
+    description: 'See Christmas PFP photo pack pricing. Try your first holiday photo free, or buy 1, 3 or 12 watermark-free 2K photo credits with a one-time payment.',
     indexable: true,
     priority: '0.8',
     changefreq: 'weekly',
@@ -26,7 +26,7 @@ const staticPages = {
   },
   models: {
     title: 'AI Models and Providers',
-    description: 'See which AI image and video models and safety screening providers power Santa Studio across demo and live generation modes.',
+    description: 'Inspect the AI image and video models and safety screening providers powering Christmas PFP across demo and live generation modes.',
     indexable: true,
     priority: '0.6',
     changefreq: 'monthly',
@@ -34,7 +34,7 @@ const staticPages = {
   },
   support: {
     title: 'Contact and Support',
-    description: 'Contact Santa Studio support, report generated content, appeal a moderation decision, or check the status of your private support ticket.',
+    description: 'Contact Christmas PFP support, report generated media, appeal a moderation decision, or check the status of your private support ticket.',
     indexable: true,
     priority: '0.5',
     changefreq: 'monthly',
@@ -42,7 +42,7 @@ const staticPages = {
   },
   privacy: {
     title: 'Privacy Policy',
-    description: 'How Santa Studio handles session cookies, Google sign-in, uploaded photos, safety screening, support tickets and payment information.',
+    description: 'How Christmas PFP handles session cookies, Google sign-in, uploaded photos, safety screening, support tickets and payment information.',
     indexable: true,
     priority: '0.4',
     changefreq: 'monthly',
@@ -50,7 +50,7 @@ const staticPages = {
   },
   terms: {
     title: 'Terms of Service',
-    description: 'Terms governing your use of Santa Studio to create, edit and download personalized AI Christmas photos, greeting cards and Santa videos.',
+    description: 'Terms governing your use of Christmas PFP to create, edit and download holiday portraits, 1:1 avatars, greeting cards and Santa videos.',
     indexable: true,
     priority: '0.4',
     changefreq: 'monthly',
@@ -58,7 +58,7 @@ const staticPages = {
   },
   refunds: {
     title: 'Refund Policy',
-    description: 'How Santa Studio handles failed AI generations, reserved credit restoration, demo previews and live payment refund inquiries.',
+    description: 'How Christmas PFP handles failed AI generations, automatic credit restoration, demo previews and live payment refund requests.',
     indexable: true,
     priority: '0.4',
     changefreq: 'monthly',
@@ -66,7 +66,7 @@ const staticPages = {
   },
   dmca: {
     title: 'Copyright and Takedowns',
-    description: 'How to submit a copyright or trademark takedown notice for material associated with Santa Studio.',
+    description: 'How to submit a copyright or trademark takedown notice for material associated with Christmas PFP.',
     indexable: true,
     priority: '0.4',
     changefreq: 'monthly',
@@ -74,7 +74,7 @@ const staticPages = {
   },
   'content-policy': {
     title: 'Content Safety and Acceptable Use Policy',
-    description: 'Content safety standards, photo consent requirements, automated screening and reporting rules for Santa Studio.',
+    description: 'Content safety standards, photo consent requirements, automated screening and reporting rules for Christmas PFP.',
     indexable: true,
     priority: '0.4',
     changefreq: 'monthly',
@@ -82,13 +82,13 @@ const staticPages = {
   },
   login: {
     title: 'Sign in',
-    description: 'Sign in to Santa Studio to manage your photo credits, saved generation requests and order history.',
+    description: 'Sign in to Christmas PFP to manage your photo credits, saved generation requests and order history.',
     indexable: false,
     heroArt: 1,
   },
   [familyReviewSlug]: {
     title: 'Photo Review',
-    description: 'Internal moderation queue for Santa Studio photo reviews.',
+    description: 'Internal moderation queue for Christmas PFP photo reviews.',
     indexable: false,
     heroArt: 1,
   },
@@ -141,8 +141,11 @@ function buildBreadcrumbSchema(origin, tool, route) {
   if (tool?.kind === 'doorbell') {
     items.push({ '@type': 'ListItem', position: 2, name: 'Add Santa to Photo', item: origin + '/add-santa-to-photo' });
     items.push({ '@type': 'ListItem', position: 3, name: 'Doorbell Camera', item: origin + route.canonicalPath });
+  } else if (tool?.kind === 'anime') {
+    items.push({ '@type': 'ListItem', position: 2, name: 'Christmas PFP Maker', item: origin + '/christmas-pfp-maker' });
+    items.push({ '@type': 'ListItem', position: 3, name: 'Anime PFP', item: origin + route.canonicalPath });
   } else if (tool) {
-    const name = tool.kind === 'santa' ? 'Add Santa to Photo' : tool.kind === 'video' ? 'Personalized Santa Video' : tool.title.replace(/ Generator$| Maker$/g, '');
+    const name = tool.kind === 'santa' ? 'Add Santa to Your Photo' : tool.kind === 'video' ? 'Personalized Santa Video' : tool.title.split(' – ')[0];
     items.push({ '@type': 'ListItem', position: 2, name, item: origin + route.canonicalPath });
   } else if (route.info) {
     items.push({ '@type': 'ListItem', position: 2, name: route.info.title, item: origin + route.canonicalPath });
@@ -228,7 +231,7 @@ function buildJsonLd(route, origin, meta) {
         description: meta.description,
         mainEntity: {
           '@type': 'OfferCatalog',
-          name: 'Santa Studio Christmas Photo Packs',
+          name: 'Christmas PFP Photo Packs',
           itemListElement: packs.map(pack => ({
             '@type': 'Offer',
             name: pack.title,
@@ -271,9 +274,9 @@ export function pageMetadata(pathname, origin = '', search = '') {
 
   if (route.pageType === 'home') {
     title = `${siteTagline} – From Selfie or Family Photo | ${siteName}`;
-    description = 'Turn a selfie or family photo into a Christmas portrait, card or PFP. Add Santa to your own room or doorbell shot, choose from 42 styles. First photo free.';
+    description = 'Merge separate selfies into a Christmas family photo, add Santa to your own living room without cutouts, or craft a 1:1 holiday PFP. First photo free.';
     heroArt = 1;
-    imageAlt = 'Christmas family portrait generated from a regular photo';
+    imageAlt = 'Christmas family portrait created from everyday photos';
   } else if (route.pageType === 'tool' && route.tool) {
     title = `${route.tool.title} | ${siteName}`;
     description = route.tool.seoDescription || route.tool.description;
@@ -288,7 +291,7 @@ export function pageMetadata(pathname, origin = '', search = '') {
     }
   } else {
     title = `Page Not Found | ${siteName}`;
-    description = 'The requested page could not be found on Santa Studio.';
+    description = `The requested page could not be found on ${siteName}.`;
     indexable = false;
   }
 
