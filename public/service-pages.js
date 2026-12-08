@@ -64,8 +64,8 @@ export function modelsPage() {
   </main>`;
 }
 
-export function customerSupportPage() {
-  const query = new URLSearchParams(location.search);
+export function customerSupportPage(search = typeof location !== 'undefined' ? location.search : '') {
+  const query = new URLSearchParams(search);
   const selected = topics.some(([key]) => key === query.get('topic')) ? query.get('topic') : 'support';
   const reference = resultPattern.test(query.get('result') ?? '') ? query.get('result').toLowerCase() : '';
   return `<main class="support-shell">

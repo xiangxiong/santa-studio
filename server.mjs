@@ -6,6 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWaffoCheckoutProvider, WaffoError } from './waffo.mjs';
 import { createEmailAuth, EmailDeliveryError } from './email-auth.mjs';
+import { renderRobotsTxt, renderSitemapXml, renderSsrPage } from './public/seo.js';
 
 const root = fileURLToPath(new URL('./', import.meta.url));
 const publicRoot = resolve(root, 'public');
@@ -919,42 +920,110 @@ async function api(request, response, pathname) {
   }
 }
 
-async function serveFile(request, response, pathname) {
+function requestOrigin(request) {
+  if (publicOrigin) return publicOrigin;
+  const rawHost = request.headers.host;
+  if (rawHost) {
+    const proto = request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    return `${proto}://${rawHost}`;
+  }
+  const boundPort = server.address()?.port || port;
+  return `http://${host}:${boundPort}`;
+}
+
+function staticCacheControl(pathname) {
+  if (pathname.startsWith('/assets/')) return 'public, max-age=604800';
+  if (studioMode === 'production' && (pathname.endsWith('.css') || pathname.endsWith('.js'))) {
+    return 'public, max-age=3600';
+  }
+  return 'no-cache';
+}
+
+async function serveFile(request, response, pathname, search) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     throw new RequestError(405, 'method_not_allowed', 'Use GET or HEAD for pages.');
   }
 
-  let file = resolve(publicRoot, '.' + pathname);
+  const origin = requestOrigin(request);
+  if (pathname === '/robots.txt') {
+    const body = Buffer.from(renderRobotsTxt(origin));
+    response.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(request.method === 'HEAD' ? undefined : body);
+    return;
+  }
+
+  if (pathname === '/sitemap.xml') {
+    const body = Buffer.from(renderSitemapXml(origin));
+    response.writeHead(200, {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(request.method === 'HEAD' ? undefined : body);
+    return;
+  }
+
+  if (pathname === '/index.html') {
+    response.writeHead(301, {
+      Location: '/' + search,
+      'Cache-Control': 'no-cache',
+    });
+    response.end();
+    return;
+  }
+
+  const file = resolve(publicRoot, '.' + pathname);
   if (file !== publicRoot && !file.startsWith(publicRoot + sep)) {
     throw new RequestError(404, 'not_found', 'The page does not exist.');
   }
-  let contents;
-  try {
-    if (file === publicRoot) file = resolve(publicRoot, 'index.html');
-    contents = await readFile(file);
-  } catch (error) {
-    if (!['ENOENT', 'EISDIR', 'ENOTDIR'].includes(error.code)) throw error;
-    if (extname(file)) throw new RequestError(404, 'not_found', 'The file does not exist.');
-    file = resolve(publicRoot, 'index.html');
-    contents = await readFile(file);
+
+  const hasExtension = file !== publicRoot && Boolean(extname(file));
+  if (hasExtension) {
+    let contents;
+    try {
+      contents = await readFile(file);
+    } catch (error) {
+      if (!['ENOENT', 'EISDIR', 'ENOTDIR'].includes(error.code)) throw error;
+      throw new RequestError(404, 'not_found', 'The file does not exist.');
+    }
+    response.writeHead(200, {
+      'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',
+      'Content-Length': contents.length,
+      'Cache-Control': staticCacheControl(pathname),
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+    });
+    response.end(request.method === 'HEAD' ? undefined : contents);
+    return;
   }
-  response.writeHead(200, {
-    'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',
-    'Content-Length': contents.length,
+
+  const { status, html } = renderSsrPage({ pathname, search, origin });
+  const body = Buffer.from(html);
+  response.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
     'Cache-Control': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
   });
-  response.end(request.method === 'HEAD' ? undefined : contents);
+  response.end(request.method === 'HEAD' ? undefined : body);
 }
 
 const host = env.HOST || '127.0.0.1';
 const port = Number(env.PORT || 4173);
 const server = createServer(async (request, response) => {
   try {
+    let parsed;
     let pathname;
     try {
-      pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+      parsed = new URL(request.url, 'http://localhost');
+      pathname = decodeURIComponent(parsed.pathname);
     } catch {
       throw new RequestError(400, 'invalid_path', 'The URL path is invalid.');
     }
@@ -962,7 +1031,7 @@ const server = createServer(async (request, response) => {
       await api(request, response, pathname);
       return;
     }
-    await serveFile(request, response, pathname);
+    await serveFile(request, response, pathname, parsed.search);
   } catch (error) {
     if (response.headersSent) {
       response.destroy();

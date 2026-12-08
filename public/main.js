@@ -1,6 +1,7 @@
 import { renderDemo, watermarkImage } from './media.js';
 import { cardPdf } from './card-print.js';
 import { artwork, escape, familyReviewSlug, getTool, ratios, renderPage, sectionsFor, styleFor } from './views.js';
+import { pageMetadata } from './seo.js';
 import { bindAdminReview } from './admin-review.js';
 import { bindSupportForms, modelDescription } from './service-pages.js';
 
@@ -131,13 +132,11 @@ function showReviewStatus() {
 }
 
 function render() {
-  const pageTitle = tool?.title ?? ({
-    login: 'Sign in', pricing: 'Pricing', privacy: 'Privacy policy', terms: 'Terms of service',
-    refunds: 'Refund policy', dmca: 'Copyright', 'content-policy': 'Content policy',
-    support: 'Contact and support', models: 'AI models and providers', [familyReviewSlug]: 'Photo review',
-  }[slug] ?? 'Page not found');
-  document.title = pageTitle + ' | From Selfie or Family Photo';
-  app.innerHTML = renderPage(slug, tool, selected, session, loginChallenge);
+  const meta = pageMetadata(location.pathname, location.origin, location.search);
+  document.title = meta.title;
+  const descriptionTag = $('meta[name="description"]', document.head);
+  if (descriptionTag) descriptionTag.setAttribute('content', meta.description);
+  app.innerHTML = renderPage(slug, tool, selected, session, loginChallenge, location.search);
   if (tool && tool.kind !== 'video') {
     renderSelection();
     const initialGroup = sectionsFor(tool).find(group => group.styles.some(style => style.id === selected.id));
