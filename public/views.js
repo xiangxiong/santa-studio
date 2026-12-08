@@ -1,14 +1,17 @@
 import { categories, tools } from './catalog.js';
 import { loginPage, supportPage } from './support.js';
+import { customerSupportPage, modelsPage } from './service-pages.js';
+import { adminReviewPage } from './admin-review.js';
 
 export const ratios = ['1:1', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9'];
+export const familyReviewSlug = 'admin/family-review';
 const allStyles = [...new Map(categories.flatMap(group => group.styles).map(style => [style.id, style])).values()];
 const landing = {
   kind: 'home', title: 'AI Christmas Photo Generator', defaultRatio: '3:4', styles: allStyles, max: 1,
   cta: 'Create My Christmas Photo', hero: [0, 1],
   eyebrow: 'A little Christmas magic, made personal',
   description: 'Turn everyday photos into personalized Christmas memories. Bring family portraits together, create a festive profile picture, or add Santa to your own home scene. All from the photos you already have.',
-  highlights: ['Made from photos you already have', 'No prompt writing · Private generation', 'First photo FREE · No signup required'],
+  highlights: ['Made from photos you already have', 'No prompt writing · Private generation', 'First photo free'],
 };
 const doorStyle = { id: 'doorbell-camera', name: 'Santa on Doorbell Camera', kind: 'doorbell', art: 15, limit: 1 };
 export const toolLookup = Object.fromEntries(tools.map(tool => [tool.slug, tool]));
@@ -79,6 +82,7 @@ function footer() {
     <p><a href="/" class="brand"><img src="/assets/icon.svg" width="34" height="34" alt="">Santa Studio</a></p>
     <nav aria-label="Tools">${tools.map(t => `<a href="/${t.slug}">${t.nav}</a>`).join('')}</nav>
     <nav aria-label="Policies">
+      <a href="/support">Contact support</a><a href="/support?topic=report">Report content</a><a href="/models">AI models</a>
       <a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a>
       <a href="/dmca">Copyright</a><a href="/content-policy">Content policy</a>
     </nav>
@@ -132,7 +136,7 @@ function upload(tool, step) {
   return `${heading(step, title, '<span id="file-count">0/1 selected</span>', 'upload-step')}
     ${tool.kind !== 'home' ? `<p class="panel-note">${tool.note ?? 'Upload a JPG, PNG or WebP with a clear view of the people or pets in your photo.'}</p>` : ''}
     <p class="minor" id="file-rules">JPG/PNG/WebP · ≤10 MB each</p>
-    <p class="minor" id="balance-line">Your first photo is free. No signup required.</p>
+    <p class="minor" id="balance-line">Your first photo is free.</p>
     <div class="upload-tiles" id="upload-tiles"><div id="uploads" class="uploads"></div>
       <label class="upload-zone" id="drop-zone">${tool.kind === 'home' ? icon('upload') : '<b class="upload-plus" aria-hidden="true">+</b>'}
         <span>${tool.kind === 'home' ? 'Choose photos' : 'Add photo'}</span>
@@ -140,7 +144,7 @@ function upload(tool, step) {
         <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose source photos" multiple>
       </label>
     </div>
-    <p class="privacy-note">${icon('lock')}<span>Photos are used to create your result. <a href="/privacy">Privacy details.</a></span></p>
+    <p class="privacy-note">${icon('lock')}<span>Use photos you have permission to submit, and get consent from everyone shown or their legal guardians. <a href="/content-policy">Content safety policy</a> · <a href="/privacy">Privacy</a></span></p>
     <details class="option-box optional-details">
       <summary>${tool.kind === 'santa' ? 'Optional placement details' : 'Optional photo details'}</summary>
       <label class="sr-only" for="details">Optional photo details</label>
@@ -166,10 +170,15 @@ function imageEditor(tool, style) {
       <div class="action-panel">${upload(tool, step)}
       ${heading(step + 1, tool.kind === 'home' ? 'Create your Christmas photo' : 'Create your photo', '2K quality by default')}
       <details class="option-box settings" id="settings"><summary id="settings-label">Advanced image settings · ${tool.defaultRatio} · 2K</summary>${ratioPicker(tool)}</details>
-      <p class="minor" id="available-credit">Your first 2K photo is free with no signup. · Fixed 2K output.</p>
-      <p class="free-note"><strong>FREE START:</strong> Your first photo includes a small watermark. Photo packs unlock more watermark-free portraits.</p>
+      <p class="minor" id="available-credit">Your first 2K photo is free. · Fixed 2K output.</p>
+      <p class="free-note"><strong id="free-note-label">FREE START:</strong> <span id="free-note-detail">Your first photo includes a small watermark. Photo packs unlock more watermark-free portraits.</span></p>
+      <p class="model-notice"><strong>Image model</strong> <span data-current-model="image" aria-live="polite">Checking the current image model…</span> <a href="/models">Model details</a></p>
+      <p class="model-notice" id="local-preview-note" hidden>The browser preview adds simple seasonal effects to your uploaded photo.</p>
+      <p class="model-notice" id="family-review-note" hidden>A reviewer checks your source photos before generation and the finished photo before download.</p>
+      <label class="model-rights" id="model-rights" hidden><input type="checkbox" id="confirm-rights"> Everyone shown, or their legal guardians, has given permission to use these photos. I agree to the <a href="/content-policy">content safety policy</a>.</label>
       <button type="submit" class="generate-button" id="generate">${tool.cta}</button>
       <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
+      <div class="pending-review-links" id="pending-review-links" hidden></div>
       <div id="inline-actions"></div>
       <div id="demo-tools" class="demo-tools" hidden><label><input type="checkbox" id="simulate-failure"> Simulate one failure</label><span>Local demo · Image effects run in this browser</span></div>
       </div>
@@ -180,13 +189,14 @@ function imageEditor(tool, style) {
 
 function preview(tool, style) {
   return `<aside class="studio-preview" id="result" aria-label="Result preview">
-    <div class="preview-header"><p id="preview-eyebrow">${tool.kind === 'video' ? 'Santa video example' : 'Your preview'}</p><h2 id="preview-name">${tool.kind === 'video' ? 'A message from Santa' : escape(style.name)}</h2></div>
+    <div class="preview-header"><p id="preview-eyebrow">${tool.kind === 'video' ? 'Santa video example' : 'Template example'}</p><h2 id="preview-name">${tool.kind === 'video' ? 'A message from Santa' : escape(style.name)}</h2></div>
     <div id="preview-media" class="preview-media ${tool.kind === 'avatar' ? 'circle-preview' : ''}" style="--ratio:${tool.defaultRatio.replace(':', '/')}">
       <img src="${artwork(tool.kind === 'video' ? 11 : style.art)}" alt="${tool.kind === 'video' ? 'Santa in a Christmas workshop' : escape(style.name)}">
     </div>
     <div id="result-actions" class="result-actions" hidden>
       <a id="download" class="button secondary" download>Download ${tool.kind === 'video' ? 'video' : 'photo'}</a>
       <button type="button" class="link-button" id="new-result">Make another</button>
+      <a id="report-result" class="link-button" href="/support?topic=report">Report this result</a>
     </div>
     ${tool.kind === 'card' ? cardEditor() : ''}
   </aside>`;
@@ -213,12 +223,14 @@ function videoEditor(tool) {
       <p class="minor char-count" id="wish-count">0/45</p>
       ${heading(2, 'Choose video quality', '9:16 · English')}
       <div class="video-prices">
-        <label><input type="radio" name="quality" value="480p" checked><span><b>480p Standard</b><strong>$4.99</strong></span></label>
-        <label><input type="radio" name="quality" value="720p"><span><b>720p HD</b><strong>$9.99</strong></span></label>
+        <label><input type="radio" name="quality" value="480p" checked><span><b>480p Standard</b><strong data-video-checkout-only>$4.99</strong></span></label>
+        <label><input type="radio" name="quality" value="720p"><span><b>720p HD</b><strong data-video-checkout-only>$9.99</strong></span></label>
       </div>
       <p class="minor" id="video-status">Vertical Santa greeting · Purchased separately</p>
+      <p class="model-notice"><strong>Video model</strong> <span data-current-model="video">Checking the current video model…</span> <a href="/models">Model details</a></p>
+      <label class="model-rights" id="model-rights" hidden><input type="checkbox" id="confirm-rights"> I have permission to use the names and information in this request. I agree to the <a href="/content-policy">content safety policy</a>.</label>
       <button type="submit" class="generate-button" id="generate">${tool.cta}</button>
-      <button type="button" class="link-button buy-video" data-buy="video">Buy a video credit</button>
+      <button type="button" class="link-button buy-video" data-buy="video" data-video-checkout-only>Buy a video credit</button>
       <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
       <div id="inline-actions"></div>
       <div id="demo-tools" class="demo-tools" hidden><label><input type="checkbox" id="simulate-failure"> Simulate one failure</label><span>Local demo · Personalized silent animation</span></div>
@@ -235,7 +247,7 @@ function homeHero(tool, style) {
   return `<div class="hero-band home-hero"><section class="hero-frame">
    <div class="snow" aria-hidden="true">${Array.from({ length: 15 }, (_, i) => `<span style="--i:${i}">❄</span>`).join('')}</div>
    <div class="hero-copy">${heroCopy(tool)}${pair(tool.hero)}
-   <div class="trust-row">${tool.highlights.map(note => `<span>${icon('check')}${note}</span>`).join('')}<a href="#pricing">See photo packs</a></div></div>
+   <div class="trust-row">${tool.highlights.map(note => `<span>${icon('check')}${note}</span>`).join('')}<a href="#pricing" data-photo-checkout-only>See photo packs</a></div></div>
    ${imageEditor(tool, style)}
   </section></div>`;
 }
@@ -326,17 +338,18 @@ function process() {
 function pricing() {
   return `<section id="pricing" class="content-section pricing">
     <h2>Simple Christmas photo packs</h2>
-    <p>Start with one free photo. Choose a pack to create additional watermark-free 2K photos.</p>
+    <p data-photo-checkout-only>Start with one free photo. Choose a pack to create additional watermark-free 2K photos.</p>
+    <p id="pricing-unavailable" hidden></p>
     <div id="pricing-grid" class="pricing-grid">
       ${packs.map((p, i) => `<article class="price-card ${i === 1 ? 'selected' : ''}" data-plan-card="${p.id}">
         <span class="price-tag">${p.tag}</span><h3>${p.title}</h3>
         <p>Turn the photos you already have into Christmas portraits.</p><p class="price">${p.price}</p>
         <p class="minor">${p.title.toLowerCase()} · fixed 2K</p>
         <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Access to all Christmas photo templates</li><li>Individual, couple, family and pet portraits</li><li>Combine multiple reference photos</li><li>Valid for 365 days</li></ul>
-        <div class="price-actions"><button class="button secondary" type="button" data-plan="${p.id}" aria-pressed="${i === 1}">${i === 1 ? 'Selected' : 'Select plan'}</button><button class="button primary" type="button" data-buy="${p.id}">Buy</button></div>
+        <div class="price-actions" data-photo-checkout-only><button class="button secondary" type="button" data-plan="${p.id}" aria-pressed="${i === 1}">${i === 1 ? 'Selected' : 'Select plan'}</button><button class="button primary" type="button" data-buy="${p.id}">Buy</button></div>
       </article>`).join('')}
     </div>
-    <p class="minor">One-time payment. No subscription. <a href="/refunds">Refund information</a></p>
+    <p class="minor"><span data-photo-checkout-only>One-time payment. No subscription. </span><a href="/refunds">Refund information</a> · <a href="/models">Current generation models</a></p>
   </section>`;
 }
 
@@ -344,7 +357,7 @@ function faq(tool) {
   const common = [
     ['How do I create a Christmas photo?', 'Choose a style, upload your own photo and pick the image format. Templates can use a group picture or a set of separate photos.'],
     ['What photo files can I upload?', 'JPG, PNG and WebP files up to 10 MB each. Use well-lit photos and a clear view of everyone you want in the result.'],
-    ['Is my first photo free?', 'Yes, the first image includes a small watermark. Photo packs add credits for watermark-free images.'],
+    ['Is my first photo free?', 'Yes, the first image includes a small watermark. Photo packs add credits for watermark-free images.', 'photo-preview-answer'],
     ['Where are my photos processed?', 'In local demo mode your effects are rendered in your browser. A configured image or video service processes requests through the local server.'],
     ['What happens if generation fails?', 'A failed generation returns any reserved credit. You can retry with the same choices.'],
     ['Can I print a card or make a Santa video?', 'Use the Christmas Card Maker to save a printable card, or Santa Video for a personalized vertical greeting.'],
@@ -356,13 +369,22 @@ function faq(tool) {
   ] : common;
   return `<section class="content-section faq"><h2>${tool.kind === 'video' ? 'Santa video questions' : 'Christmas photo questions'}</h2>
     <p>Everything you need before you create your first result.</p>
-    ${questions.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}
+    ${questions.map(([q, a, id]) => `<details><summary>${q}</summary><p${id ? ` id="${id}"` : ''}>${a}</p></details>`).join('')}
   </section>`;
 }
 
 export function renderPage(slug, tool, style, session, loginChallenge) {
   let body;
   if (slug === 'login') body = loginPage(session, loginChallenge);
+  else if (slug === familyReviewSlug) body = session?.email && session.modes?.auth === 'google'
+    ? adminReviewPage()
+    : `<main class="support-shell"><article class="support-card">
+      <h1>Photo review</h1>
+      ${session ? '<a class="button primary" href="/login?returnTo=%2Fadmin%2Ffamily-review">Sign in with Google</a>'
+        : '<p id="auth-feedback" role="status">Checking your session…</p>'}
+    </article></main>`;
+  else if (slug === 'models') body = modelsPage();
+  else if (slug === 'support') body = customerSupportPage();
   else if (slug === 'pricing') body = `<main>${pricing()}</main>`;
   else if (tool?.kind === 'home') body = `<main>${homeHero(tool, style)}${discovery()}${photoGuide()}${templatesBlock()}${comparisons()}${familyGuide()}${process()}${pricing()}${faq(tool)}</main>`;
   else if (tool) body = `<main>${toolHero(tool, style)}${process()}${tool.kind === 'video' ? '' : pricing()}${faq(tool)}</main>`;

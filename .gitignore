@@ -1,3 +1,7 @@
 .env
+.dev.vars
+.dev.vars.*
 .data/
+node_modules/
 .DS_Store
+.wrangler/

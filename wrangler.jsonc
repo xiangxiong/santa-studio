@@ -1,0 +1,31 @@
+{
+  "name": "santa-studio",
+  "main": "cloudflare.mjs",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "keep_vars": true,
+  "vars": {
+    "PUBLIC_ORIGIN": "https://rapvideo.tech",
+    "STUDIO_MODE": "production"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "santa-studio-db",
+      "database_id": "e0c851f4-5a3c-496a-87b0-d1fb845f2ee0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FAMILY_REVIEW_MEDIA",
+      "bucket_name": "santa-studio-family-review"
+    }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  }
+}

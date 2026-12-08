@@ -427,6 +427,19 @@ function png(canvas) {
   });
 }
 
+export async function watermarkImage(blob) {
+  const image = await createImageBitmap(blob);
+  try {
+    const { width, height } = image;
+    const { canvas, context } = canvas2d(width, height);
+    context.drawImage(image, 0, 0);
+    badge(context, width, height, 'Santa Studio');
+    return await png(canvas);
+  } finally {
+    image.close();
+  }
+}
+
 export async function renderDemo({ kind = 'photo', files = [], ratio, watermark = true, template = '', details = '', fields = {} } = {}) {
   const mode = kindName(kind);
   const [width, height] = outputSize(ratio || (mode === 'avatar' ? '1:1' : null), mode);

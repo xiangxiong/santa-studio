@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createWaffoCheckoutProvider, WaffoError } from './waffo.mjs';
+import { createEmailAuth, EmailDeliveryError } from './email-auth.mjs';
 
 const root = fileURLToPath(new URL('./', import.meta.url));
 const publicRoot = resolve(root, 'public');
@@ -13,6 +15,8 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const env = process.env;
 const statePath = resolve(root, env.STUDIO_STATE_FILE || '.data/state.json');
 const publicOrigin = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN).origin : '';
+const studioMode = env.STUDIO_MODE || 'demo';
+const emailAuth = createEmailAuth(env);
 const day = 24 * 60 * 60 * 1000;
 const cookieName = 'santa_studio_session';
 const maxPhotoBytes = 10 * 1024 * 1024;
@@ -61,6 +65,14 @@ const packs = {
   },
 };
 
+const waffoProductIds = {
+  'photo-1': env.WAFFO_PRODUCT_PHOTO_1,
+  'photo-3': env.WAFFO_PRODUCT_PHOTO_3,
+  'photo-12': env.WAFFO_PRODUCT_PHOTO_12,
+  video: env.WAFFO_PRODUCT_VIDEO,
+  'video-hd': env.WAFFO_PRODUCT_VIDEO_HD,
+};
+
 function adapterFor(prefix) {
   const endpoint = env[prefix + '_ENDPOINT'];
   if (!endpoint) return null;
@@ -79,6 +91,15 @@ const adapters = {
   checkout: adapterFor('CHECKOUT'),
 };
 
+if (studioMode !== 'demo' && studioMode !== 'production') {
+  throw new Error('STUDIO_MODE must be demo or production.');
+}
+if (studioMode === 'production' && !publicOrigin.startsWith('https://')) {
+  throw new Error('Production requires an HTTPS PUBLIC_ORIGIN.');
+}
+if ((adapters.image || adapters.video || adapters.checkout) && !emailAuth) {
+  throw new Error('Live generation and checkout require an email delivery adapter.');
+}
 if (adapters.checkout && (!publicOrigin || !env.CHECKOUT_WEBHOOK_SECRET)) {
   throw new Error('Live checkout requires PUBLIC_ORIGIN and CHECKOUT_WEBHOOK_SECRET.');
 }
@@ -91,9 +112,32 @@ if ([packs.video, packs['video-hd']].some(({ priceCents }) => {
   throw new Error('Video prices must be positive whole numbers in cents.');
 }
 
+if (env.WAFFO_MODE && env.WAFFO_MODE !== 'test') {
+  throw new Error('WAFFO_MODE must be test or blank.');
+}
+if (env.WAFFO_MODE && adapters.checkout) {
+  throw new Error('Configure either WAFFO_MODE or CHECKOUT_ENDPOINT.');
+}
+const loopbackOrigin = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+if (env.WAFFO_MODE && !publicOrigin.startsWith('https://') && !loopbackOrigin.test(publicOrigin)) {
+  throw new Error('Waffo Test Mode requires an HTTPS PUBLIC_ORIGIN or loopback HTTP.');
+}
+const waffo = env.WAFFO_MODE === 'test' ? createWaffoCheckoutProvider({
+  merchantId: env.WAFFO_MERCHANT_ID,
+  privateKey: env.WAFFO_PRIVATE_KEY,
+  storeId: env.WAFFO_STORE_ID,
+  webhookPublicKey: env.WAFFO_WEBHOOK_PUBLIC_KEY,
+  productIds: waffoProductIds,
+}) : null;
+
 const state = loadState();
+state.accounts ??= {};
+mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
+accessSync(dirname(statePath), constants.W_OK);
 const activeJobs = new Map();
+const activeCheckouts = new Map();
 const loginCodes = new Map();
+const emailCooldowns = new Map();
 
 function loadState() {
   try {
@@ -111,16 +155,34 @@ function saveState() {
   renameSync(temporaryPath, statePath);
 }
 
-function availableCredits(session, kind) {
-  return session.batches.reduce((total, batch) => {
-    return batch.kind === kind && batch.expiresAt > Date.now() ? total + batch.remaining : total;
-  }, 0);
+function sessionAccount(session) {
+  return session.accountEmail && Object.hasOwn(state.accounts, session.accountEmail)
+    ? state.accounts[session.accountEmail]
+    : null;
+}
+
+function verifiedAccount(session) {
+  const account = sessionAccount(session);
+  if (!account) throw new RequestError(401, 'sign_in_required', 'Verify your email to continue.');
+  return account;
+}
+
+function usableBatch(batch, live) {
+  return (batch.source === 'live') === live && batch.remaining > 0 && batch.expiresAt > Date.now();
+}
+
+function availableCredits(session, kind, live) {
+  const wallet = live ? sessionAccount(session) : session;
+  return wallet?.batches.reduce((total, batch) => {
+    return batch.kind === kind && usableBatch(batch, live) ? total + batch.remaining : total;
+  }, 0) ?? 0;
 }
 
 function unreserve(session, reservation) {
-  if (reservation.free && !reservation.videoPreview) session.freeUsed = false;
+  const wallet = reservation.accountEmail ? state.accounts[reservation.accountEmail] : session;
+  if (reservation.free && !reservation.videoPreview) wallet.freeUsed = false;
   if (reservation.batchId) {
-    const batch = session.batches.find((item) => item.id === reservation.batchId);
+    const batch = wallet.batches.find((item) => item.id === reservation.batchId);
     if (batch) batch.remaining += 1;
   }
 }
@@ -128,7 +190,7 @@ function unreserve(session, reservation) {
 // A restarted server cannot finish a request it had reserved credits for.
 let recovered = false;
 for (const session of Object.values(state.sessions)) {
-  for (const reservation of Object.values(session.reservations)) {
+  for (const reservation of Object.values(session.reservations ?? {})) {
     unreserve(session, reservation);
     recovered = true;
   }
@@ -179,17 +241,21 @@ function getSession(request, response) {
 }
 
 function sessionView(session) {
+  const account = sessionAccount(session);
+  const imageLive = !!adapters.image;
+  const videoLive = !!adapters.video;
+  const videoHdCredits = availableCredits(session, 'video-hd', videoLive);
   return {
-    email: session.email,
-    credits: availableCredits(session, 'image'),
-    videoCredits: availableCredits(session, 'video') + availableCredits(session, 'video-hd'),
-    videoHdCredits: availableCredits(session, 'video-hd'),
-    freeAvailable: !session.freeUsed,
+    email: emailAuth ? account?.email ?? null : session.email,
+    credits: availableCredits(session, 'image', imageLive),
+    videoCredits: availableCredits(session, 'video', videoLive) + videoHdCredits,
+    videoHdCredits,
+    freeAvailable: imageLive ? !!account && !account.freeUsed : !session.freeUsed,
     modes: {
       image: adapters.image ? 'live' : 'demo',
       video: adapters.video ? 'live' : 'demo',
-      checkout: adapters.checkout ? 'live' : 'demo',
-      auth: 'demo',
+      checkout: waffo ? 'test' : adapters.checkout ? 'live' : studioMode === 'production' ? 'unavailable' : 'demo',
+      auth: emailAuth ? 'live' : studioMode === 'production' ? 'unavailable' : 'demo',
     },
   };
 }
@@ -249,7 +315,10 @@ function loginEmail(input) {
   return email;
 }
 
-function startLogin(session, input) {
+async function startLogin(session, input) {
+  if (!emailAuth && studioMode === 'production') {
+    throw new RequestError(503, 'auth_unavailable', 'Email sign-in is not configured.');
+  }
   const email = loginEmail(input);
   const now = Date.now();
   const previous = loginCodes.get(session.id);
@@ -262,6 +331,20 @@ function startLogin(session, input) {
   for (const [id, challenge] of loginCodes) {
     if (challenge.expiresAt <= now) loginCodes.delete(id);
   }
+  if (emailAuth) {
+    for (const [address, readyAt] of emailCooldowns) {
+      if (readyAt <= now) emailCooldowns.delete(address);
+    }
+    const readyAt = emailCooldowns.get(email);
+    if (readyAt) {
+      throw new RequestError(429, 'resend_cooldown', 'Wait before requesting another code for this email.', {
+        retryAfterSeconds: Math.ceil((readyAt - now) / 1000),
+      });
+    }
+    if (emailCooldowns.size >= maxPendingLoginCodes) {
+      throw new RequestError(429, 'auth_busy', 'Sign-in is busy. Please try again shortly.');
+    }
+  }
   loginCodes.delete(session.id);
   if (loginCodes.size >= maxPendingLoginCodes) {
     loginCodes.delete(loginCodes.keys().next().value);
@@ -271,19 +354,39 @@ function startLogin(session, input) {
   do {
     code = String(randomInt(1_000_000)).padStart(6, '0');
   } while (code === previous?.code);
-  loginCodes.set(session.id, {
+  const resendDelay = emailAuth ? 60_000 : loginResendDelay;
+  const challenge = {
     email,
     code,
     expiresAt: now + loginCodeLifetime,
-    resendAt: now + loginResendDelay,
+    resendAt: now + resendDelay,
     attempts: 0,
-  });
+    pending: !!emailAuth,
+  };
+  loginCodes.set(session.id, challenge);
+  if (emailAuth) {
+    emailCooldowns.set(email, challenge.resendAt);
+    try {
+      await emailAuth.sendCode(email, code);
+      challenge.pending = false;
+    } catch (error) {
+      if (loginCodes.get(session.id) === challenge) {
+        if (previous?.expiresAt > Date.now()) loginCodes.set(session.id, previous);
+        else loginCodes.delete(session.id);
+      }
+      emailCooldowns.delete(email);
+      if (error instanceof EmailDeliveryError) {
+        throw new RequestError(502, 'email_delivery_failed', 'The code could not be sent. Try again shortly.');
+      }
+      throw error;
+    }
+  }
   return {
-    demo: true,
+    demo: !emailAuth,
     email,
-    code,
+    ...(!emailAuth && { code }),
     expiresInSeconds: loginCodeLifetime / 1000,
-    resendInSeconds: loginResendDelay / 1000,
+    resendInSeconds: resendDelay / 1000,
   };
 }
 
@@ -299,6 +402,9 @@ function verifyLogin(session, input) {
     loginCodes.delete(session.id);
     throw new RequestError(422, 'code_expired', 'Request a new verification code.');
   }
+  if (challenge.pending) {
+    throw new RequestError(409, 'code_pending', 'Wait for the verification email.');
+  }
   if (challenge.attempts >= maxLoginAttempts) {
     throw new RequestError(429, 'code_attempts', 'Too many attempts. Request a new verification code.');
   }
@@ -312,6 +418,10 @@ function verifyLogin(session, input) {
 
   loginCodes.delete(session.id);
   session.email = email;
+  if (emailAuth) {
+    state.accounts[email] ??= { email, batches: [], freeUsed: false, checkoutRequests: {} };
+    session.accountEmail = email;
+  }
   saveState();
   return sessionView(session);
 }
@@ -333,15 +443,45 @@ async function paymentWebhook(request, response) {
   }
   const event = parseObject(source);
   const order = idPattern.test(event.orderId || '') && state.orders[event.orderId];
-  if (!order || event.status !== 'paid' || event.amountCents !== order.pack.priceCents || event.currency !== 'USD') {
+  if (!order || order.provider || event.status !== 'paid' || event.amountCents !== order.pack.priceCents || event.currency !== 'USD') {
     throw new RequestError(400, 'invalid_payment', 'The payment does not match an open order.');
   }
 
-  if (!order.paid) {
-    const session = state.sessions[order.sessionId];
-    addCredits(session, order.pack);
-    order.paid = true;
+  fulfillOrder(order);
+  json(response, 200, { received: true });
+}
+
+function fulfillOrder(order, providerOrderId) {
+  if (order.paid) return;
+  const wallet = order.accountEmail ? state.accounts[order.accountEmail] : state.sessions[order.sessionId];
+  const funding = order.provider === 'waffo-test' ? 'test' : 'live';
+  addCredits(wallet, order.pack, funding);
+  order.paid = true;
+  if (providerOrderId) order.providerOrderId = providerOrderId;
+  try {
     saveState();
+  } catch (error) {
+    wallet.batches.pop();
+    order.paid = false;
+    delete order.providerOrderId;
+    throw error;
+  }
+}
+
+async function waffoWebhook(request, response) {
+  if (!waffo) {
+    throw new RequestError(404, 'not_found', 'The Waffo webhook is disabled.');
+  }
+  const source = await bodyText(request, 128 * 1024);
+  const event = waffo.verifyWebhook(source, request.headers['x-waffo-signature']);
+  if (event) {
+    const order = idPattern.test(event.orderId) && state.orders[event.orderId];
+    if (order?.provider !== 'waffo-test' || event.productId !== order.productId ||
+        event.amountCents !== order.pack.priceCents || event.currency !== order.currency ||
+        (order.paid && event.providerOrderId !== order.providerOrderId)) {
+      throw new RequestError(400, 'invalid_payment', 'The Waffo payment does not match the order.');
+    }
+    fulfillOrder(order, event.providerOrderId);
   }
   json(response, 200, { received: true });
 }
@@ -406,23 +546,24 @@ function generationInput(input) {
   };
 }
 
-function reserveCredit(session, { kind, options }) {
+function reserveCredit(session, { kind, options }, live) {
+  const wallet = live ? verifiedAccount(session) : session;
+  const accountEmail = live ? wallet.email : undefined;
   const hd = kind === 'video' && /^(720p?|hd)$/i.test(options.quality || '');
   const creditKind = hd ? 'video-hd' : kind;
-  const available = (item) => item.remaining > 0 && item.expiresAt > Date.now();
-  const batch = session.batches.find((item) => item.kind === creditKind && available(item))
+  const batch = wallet.batches.find((item) => item.kind === creditKind && usableBatch(item, live))
     ?? (kind === 'video' && !hd
-      ? session.batches.find((item) => item.kind === 'video-hd' && available(item))
+      ? wallet.batches.find((item) => item.kind === 'video-hd' && usableBatch(item, live))
       : undefined);
   if (batch) {
     batch.remaining -= 1;
-    return { batchId: batch.id, free: false };
+    return { batchId: batch.id, free: false, accountEmail };
   }
-  if (kind === 'image' && !session.freeUsed) {
-    session.freeUsed = true;
-    return { free: true };
+  if (kind === 'image' && !wallet.freeUsed) {
+    wallet.freeUsed = true;
+    return { free: true, accountEmail };
   }
-  if (kind === 'video' && !adapters.video) return { free: true, videoPreview: true };
+  if (kind === 'video' && !live) return { free: true, videoPreview: true };
   throw new RequestError(402, 'insufficient_credits', 'Choose a pack to continue generating.');
 }
 
@@ -482,12 +623,18 @@ function providerUrl(source) {
 }
 
 async function runGeneration(session, key, generation, simulateFailure) {
-  const reservation = reserveCredit(session, generation);
-  session.reservations[key] = reservation;
-  saveState();
-
   const adapter = adapters[generation.kind];
-  const result = { demo: !adapter, kind: generation.kind, watermarked: reservation.free };
+  const reservation = reserveCredit(session, generation, !!adapter);
+  session.reservations[key] = reservation;
+  try {
+    saveState();
+  } catch (error) {
+    unreserve(session, reservation);
+    delete session.reservations[key];
+    throw error;
+  }
+
+  const result = { demo: !adapter, kind: generation.kind, watermarked: reservation.free, accountEmail: reservation.accountEmail };
   try {
     if (!adapter && simulateFailure) {
       throw new RequestError(503, 'demo_failure', 'Demo generation failed. Please try again.');
@@ -514,13 +661,125 @@ async function runGeneration(session, key, generation, simulateFailure) {
   }
 }
 
-function addCredits(session, pack) {
-  session.batches.push({
+function addCredits(wallet, pack, source) {
+  wallet.batches.push({
     id: randomUUID(),
     kind: pack.creditKind,
     remaining: pack.credits,
     expiresAt: Date.now() + 365 * day,
+    source,
   });
+}
+
+async function startWaffoCheckout(session, pack, requestId) {
+  session.waffoCheckouts ??= {};
+  let orderId = session.waffoCheckouts[requestId];
+  if (!orderId) {
+    const productId = waffoProductIds[pack.id];
+    if (!productId) {
+      throw new RequestError(503, 'checkout_product_missing', 'This pack is not configured for Waffo test checkout.');
+    }
+    orderId = randomUUID();
+    session.waffoCheckouts[requestId] = orderId;
+    state.orders[orderId] = {
+      sessionId: session.id,
+      pack,
+      provider: 'waffo-test',
+      productId,
+      currency: 'USD',
+      paid: false,
+      createdAt: Date.now(),
+    };
+    try {
+      saveState();
+    } catch (error) {
+      delete state.orders[orderId];
+      delete session.waffoCheckouts[requestId];
+      throw error;
+    }
+  }
+
+  const order = state.orders[orderId];
+  if (order.pack.id !== pack.id || Date.now() - order.createdAt >= day ||
+      (order.checkoutExpiresAt && Date.now() >= order.checkoutExpiresAt)) {
+    throw new RequestError(409, 'checkout_request_conflict', 'Start a new checkout for this pack.');
+  }
+  if (order.checkoutUrl) return { orderId, checkoutUrl: order.checkoutUrl };
+
+  let pending = activeCheckouts.get(orderId);
+  if (!pending) {
+    pending = waffo.createCheckout({
+      orderId,
+      productId: order.productId,
+      amountCents: order.pack.priceCents,
+      currency: order.currency,
+      buyerIdentity: session.id,
+      returnUrl: publicOrigin + '/?checkout=returned&order=' + orderId,
+    }).then(({ checkoutUrl, expiresAt }) => {
+      order.checkoutUrl = checkoutUrl;
+      order.checkoutExpiresAt = Date.parse(expiresAt);
+      try {
+        saveState();
+      } catch (error) {
+        delete order.checkoutUrl;
+        delete order.checkoutExpiresAt;
+        throw error;
+      }
+      return { orderId, checkoutUrl };
+    }).finally(() => activeCheckouts.delete(orderId));
+    activeCheckouts.set(orderId, pending);
+  }
+  return await pending;
+}
+
+async function startLiveCheckout(session, pack, requestId) {
+  const account = verifiedAccount(session);
+  const kind = pack.creditKind === 'image' ? 'image' : 'video';
+  if (!adapters[kind]) {
+    throw new RequestError(503, 'generation_unavailable', 'Live generation is not configured for this pack.');
+  }
+  let orderId = account.checkoutRequests[requestId];
+  if (!orderId) {
+    orderId = randomUUID();
+    account.checkoutRequests[requestId] = orderId;
+    state.orders[orderId] = { sessionId: session.id, accountEmail: account.email, pack, paid: false, createdAt: Date.now() };
+    try {
+      saveState();
+    } catch (error) {
+      delete account.checkoutRequests[requestId];
+      delete state.orders[orderId];
+      throw error;
+    }
+  }
+  const order = state.orders[orderId];
+  if (order.pack.id !== pack.id || Date.now() - order.createdAt >= day) {
+    throw new RequestError(409, 'checkout_request_conflict', 'Start a new checkout for this pack.');
+  }
+  if (order.checkoutUrl) return { orderId, checkoutUrl: order.checkoutUrl };
+
+  let pending = activeCheckouts.get(orderId);
+  if (!pending) {
+    pending = callAdapter(adapters.checkout, {
+      orderId,
+      pack: pack.id,
+      amountCents: pack.priceCents,
+      currency: 'USD',
+      returnUrl: publicOrigin + '/?checkout=returned&order=' + orderId,
+      cancelUrl: publicOrigin + '/pricing?checkout=cancelled',
+      webhookUrl: publicOrigin + '/api/payment/webhook',
+    }).then((upstream) => {
+      order.checkoutUrl = providerUrl(upstream.checkoutUrl);
+      try {
+        saveState();
+      } catch (error) {
+        delete order.checkoutUrl;
+        throw error;
+      }
+      return { orderId, checkoutUrl: order.checkoutUrl };
+    }).finally(() => activeCheckouts.delete(orderId));
+    activeCheckouts.set(orderId, pending);
+  }
+  return await pending;
 }
 
 async function checkout(request, response, session) {
@@ -529,42 +788,48 @@ async function checkout(request, response, session) {
     ? packs[input.pack]
     : null;
   if (!pack) throw new RequestError(422, 'invalid_pack', 'Select a valid pack.');
+  const requestId = typeof input.requestId === 'string' && idPattern.test(input.requestId)
+    ? input.requestId : randomUUID();
 
-  if (!adapters.checkout) {
-    if (input.confirm !== true) {
-      json(response, 200, { demo: true, requiresConfirmation: true, pack });
-      return;
-    }
-    const requestId = typeof input.requestId === 'string' && idPattern.test(input.requestId)
-      ? input.requestId
-      : randomUUID();
-    const orderKey = session.id + ':' + requestId;
-    if (!state.orders[orderKey]) {
-      addCredits(session, pack);
-      state.orders[orderKey] = { sessionId: session.id, pack, paid: true };
-      saveState();
-    }
-    json(response, 200, { demo: true, session: sessionView(session) });
+  if (waffo) {
+    json(response, 200, { demo: false, ...await startWaffoCheckout(session, pack, requestId) });
     return;
   }
-
-  const orderId = randomUUID();
-  const order = { sessionId: session.id, pack, paid: false };
-  state.orders[orderId] = order;
-  saveState();
-  const upstream = await callAdapter(adapters.checkout, {
-    orderId,
-    pack: pack.id,
-    amountCents: pack.priceCents,
-    currency: 'USD',
-    returnUrl: publicOrigin + '/?checkout=returned',
-    cancelUrl: publicOrigin + '/pricing?checkout=cancelled',
-    webhookUrl: publicOrigin + '/api/payment/webhook',
-  });
-  json(response, 200, { demo: false, checkoutUrl: providerUrl(upstream.checkoutUrl), orderId });
+  if (adapters.checkout) {
+    json(response, 200, { demo: false, ...await startLiveCheckout(session, pack, requestId) });
+    return;
+  }
+  if (studioMode === 'production') {
+    throw new RequestError(503, 'checkout_unavailable', 'Checkout is not configured.');
+  }
+  if (input.confirm !== true) {
+    json(response, 200, { demo: true, requiresConfirmation: true, pack });
+    return;
+  }
+  const orderKey = session.id + ':' + requestId;
+  if (!state.orders[orderKey]) {
+    addCredits(session, pack, 'demo');
+    state.orders[orderKey] = { sessionId: session.id, pack, paid: true };
+    try {
+      saveState();
+    } catch (error) {
+      session.batches.pop();
+      delete state.orders[orderKey];
+      throw error;
+    }
+  }
+  json(response, 200, { demo: true, session: sessionView(session) });
 }
 
 async function api(request, response, pathname) {
+  if (request.method === 'GET' && pathname === '/api/health') {
+    json(response, 200, { status: 'ok' });
+    return;
+  }
+  if (request.method === 'POST' && pathname === '/api/payment/waffo/webhook') {
+    await waffoWebhook(request, response);
+    return;
+  }
   if (request.method === 'POST' && pathname === '/api/payment/webhook') {
     await paymentWebhook(request, response);
     return;
@@ -579,7 +844,7 @@ async function api(request, response, pathname) {
     }
 
     if (request.method === 'POST' && pathname === '/api/login/start') {
-      json(response, 200, startLogin(session, await inputJson(request)));
+      json(response, 200, await startLogin(session, await inputJson(request)));
       return;
     }
 
@@ -591,6 +856,7 @@ async function api(request, response, pathname) {
     if (request.method === 'POST' && pathname === '/api/logout') {
       loginCodes.delete(session.id);
       session.email = null;
+      delete session.accountEmail;
       saveState();
       json(response, 200, sessionView(session));
       return;
@@ -615,12 +881,29 @@ async function api(request, response, pathname) {
           activeJobs.delete(jobKey);
         }
       }
-      json(response, 200, { ...result, session: sessionView(session) });
+      const { accountEmail, ...output } = result;
+      if (!result.demo && (!accountEmail || accountEmail !== sessionAccount(session)?.email)) {
+        throw new RequestError(404, 'not_found', 'This generation could not be found.');
+      }
+      json(response, 200, { ...output, session: sessionView(session) });
       return;
     }
 
     if (request.method === 'POST' && pathname === '/api/checkout') {
       await checkout(request, response, session);
+      return;
+    }
+
+    const checkoutOrder = /^\/api\/checkout\/([0-9a-f-]{36})$/i.exec(pathname);
+    if (request.method === 'GET' && checkoutOrder) {
+      const order = state.orders[checkoutOrder[1]];
+      const authorized = order?.accountEmail
+        ? order.accountEmail === sessionAccount(session)?.email
+        : order?.sessionId === session.id;
+      if (!authorized) {
+        throw new RequestError(404, 'not_found', 'This checkout order could not be found.');
+      }
+      json(response, 200, { status: order.paid ? 'paid' : 'pending', session: sessionView(session) });
       return;
     }
 
@@ -667,7 +950,7 @@ async function serveFile(request, response, pathname) {
 
 const host = env.HOST || '127.0.0.1';
 const port = Number(env.PORT || 4173);
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   try {
     let pathname;
     try {
@@ -675,7 +958,7 @@ createServer(async (request, response) => {
     } catch {
       throw new RequestError(400, 'invalid_path', 'The URL path is invalid.');
     }
-    if (pathname.startsWith('/api/')) {
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
       await api(request, response, pathname);
       return;
     }
@@ -685,13 +968,14 @@ createServer(async (request, response) => {
       response.destroy();
       return;
     }
-    if (error instanceof RequestError) {
+    if (error instanceof RequestError || error instanceof WaffoError) {
       json(response, error.status, { error: error.message, code: error.code });
       return;
     }
     console.error('Server request failed:', error.code || error.name);
     json(response, 500, { error: 'The local server could not complete the request.', code: 'server_error' });
   }
-}).listen(port, host, () => {
-  console.log(`Santa Studio is running on http://${host}:${port}`);
+});
+server.listen(port, host, () => {
+  console.log(`Santa Studio is running on http://${host}:${server.address().port}`);
 });
