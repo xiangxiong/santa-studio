@@ -31,6 +31,7 @@ let loginChallenge = null;
 let openingCheckout = false;
 const checkoutRequests = new Map();
 const checkoutRequestPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const waffoCheckoutOrigins = new Set(['https://pancake.waffo.ai', 'https://checkout.waffo.ai', 'https://pay.waffo.ai']);
 const defaultSession = { freeAvailable: true, credits: 0, videoCredits: 0, modes: {} };
 const retryableRequestCodes = new Set(['server_error', 'generation_in_progress', 'provider_unavailable']);
 const resumableReviewCodes = new Set([
@@ -853,7 +854,7 @@ function forgetCheckoutRequest(pack) {
 function checkoutDestination(value) {
   const url = new URL(value, location.origin);
   if (url.username || url.password || (url.protocol !== 'https:' && url.origin !== location.origin) ||
-      (Array.isArray(session?.capabilities?.checkoutPacks) && url.origin !== 'https://pancake.waffo.ai')) {
+      (Array.isArray(session?.capabilities?.checkoutPacks) && !waffoCheckoutOrigins.has(url.origin))) {
     throw new Error('The checkout link is invalid. Please try again.');
   }
   return url.href;

@@ -23,7 +23,7 @@ globalThis.fetch = async (input, options) => {
     if (process.env.TEST_WAFFO_KEY_MODE === 'prod') {
       return Response.json({ errors: [{ message: 'Token environment mismatch' }] }, { status: 403 });
     }
-    return Response.json({ data: { orders: [] } });
+    return Response.json({ data: { __typename: 'Query' } });
   }
 
   assert.equal(headers.get('x-merchant-id'), process.env.WAFFO_MERCHANT_ID);

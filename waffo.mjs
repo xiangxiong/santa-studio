@@ -89,9 +89,9 @@ export function createWaffoCheckoutProvider({
     // belongs to the desired environment before creating a customer-facing checkout.
     const { token } = await client.auth.issueSessionToken({ storeId, buyerIdentity, purpose: 'portal' });
     const result = await client.customer(token, { environment }).graphql.query({
-      query: 'query { orders { id } }',
+      query: 'query VerifyCheckoutEnvironment { __typename }',
     });
-    if (result.errors?.length || !Array.isArray(result.data?.orders)) {
+    if (result.errors?.length || result.data?.__typename !== 'Query') {
       throw new Error('Waffo environment verification failed.');
     }
   }
@@ -180,7 +180,9 @@ export function createWaffoCheckoutProvider({
       const subtotal = usdCents(amounts?.subtotal);
       const tax = usdCents(amounts?.taxAmount);
       const total = usdCents(amounts?.total);
-      const charged = usdCents(payment?.chargedAmount);
+      const completed = payment?.orderStatus === 'completed' && payment?.paymentStatus === 'succeeded';
+      // Waffo returns a signed amount fallback when the channel omits the charge amount.
+      const charged = usdCents(payment?.chargedAmount === undefined && completed ? payment.amount : payment?.chargedAmount);
       const discount = amounts?.discountAmount === undefined ? 0 : usdCents(amounts.discountAmount);
       if (typeof orderId !== 'string' || !orderIdPattern.test(orderId)
           || typeof providerOrderId !== 'string' || !/^ORD_[A-Za-z0-9]{22}$/.test(providerOrderId)

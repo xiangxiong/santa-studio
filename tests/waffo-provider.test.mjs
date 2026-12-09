@@ -42,8 +42,9 @@ function installTransport(t, { keyMode = 'prod', cashier = hostedUrl } = {}) {
     if (headers.has('Authorization')) {
       assert.equal(url.pathname, '/v1/graphql');
       assert.equal(headers.get('Authorization'), 'Bearer merchant-portal-token');
+      assert.match(body.query, /__typename/);
       return headers.get('X-Environment') === keyMode
-        ? Response.json({ data: { orders: [] } })
+        ? Response.json({ data: { __typename: 'Query' } })
         : Response.json({ errors: [{ message: 'Token environment mismatch' }] }, { status: 403 });
     }
     if (url.pathname === '/v1/graphql') {
@@ -94,6 +95,10 @@ test('formal Waffo checkout validates credentials, fixed USD price and order-bou
   });
   assert.throws(() => live.verifyWebhook(...signed(order, { mode: 'test' })), { code: 'invalid_payment' });
   assert.throws(() => live.verifyWebhook(...signed({ ...order, chargedAmount: '0.00' })), { code: 'invalid_payment' });
+  const withoutReportedCharge = { ...order, chargedAmount: undefined, amount: '5.49' };
+  assert.equal(live.verifyWebhook(...signed(withoutReportedCharge)).amountCents, 499);
+  assert.throws(() => live.verifyWebhook(...signed({ ...withoutReportedCharge, paymentStatus: undefined })), { code: 'invalid_payment' });
+  assert.throws(() => live.verifyWebhook(...signed({ ...withoutReportedCharge, amount: '5.48' })), { code: 'invalid_payment' });
   assert.throws(() => provider('live', null).verifyWebhook(...signed(order)), { code: 'invalid_signature' });
   assert.equal(live.verifyWebhook(...signed(order, { eventType: 'checkout.expired' })), null);
   assert.equal(live.verifyWebhook(...signed({ ...order, orderMerchantExternalId: undefined, orderMetadata: {} })), null);

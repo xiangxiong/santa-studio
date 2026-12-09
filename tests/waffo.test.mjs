@@ -192,7 +192,7 @@ test('Waffo Test checkout settles a matching signed payment exactly once', { tim
     { detail: { orderMerchantExternalId: randomUUID() } },
     { detail: { currency: 'EUR' } },
     { detail: { chargedAmount: '5.48' } },
-    { detail: { chargedAmount: undefined, amount: '5.49' } },
+    { detail: { chargedAmount: undefined, amount: '5.48' } },
     { detail: { listPrice: { subtotal: '4.98', total: '5.49', taxAmount: '0.51', discountAmount: '0' } } },
     { detail: { orderMetadata: { santaStudioProductId: alternatePack } } },
     { detail: { paymentStatus: 'failed' } },
