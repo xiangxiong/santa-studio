@@ -143,8 +143,9 @@ export function getConfig(env, requestOrigin) {
   }
   const checkoutWebhookSecret = env.CHECKOUT_WEBHOOK_SECRET;
   if (adapters.checkout && !checkoutWebhookSecret) throw new Error('A checkout webhook secret is required.');
-  if (env.WAFFO_MODE && (env.WAFFO_MODE !== 'test' || adapters.checkout)) {
-    throw new Error('Configure Waffo Test Mode or the generic checkout adapter.');
+  const waffoMode = env.WAFFO_MODE || null;
+  if (waffoMode && (!['test', 'live'].includes(waffoMode) || adapters.checkout || !googleAuth)) {
+    throw new Error('Waffo checkout requires Test or Live Mode, Google sign-in, and no generic checkout adapter.');
   }
 
   const waffoProductIds = {
@@ -154,12 +155,15 @@ export function getConfig(env, requestOrigin) {
     video: env.WAFFO_PRODUCT_VIDEO,
     'video-hd': env.WAFFO_PRODUCT_VIDEO_HD,
   };
-  const waffo = env.WAFFO_MODE === 'test' ? createWaffoCheckoutProvider({
+  const waffoStoreId = env.WAFFO_STORE_ID?.trim();
+  const waffo = waffoMode ? createWaffoCheckoutProvider({
     merchantId: env.WAFFO_MERCHANT_ID,
     privateKey: env.WAFFO_PRIVATE_KEY,
-    storeId: env.WAFFO_STORE_ID,
+    storeId: waffoStoreId,
+    storeSlug: env.WAFFO_STORE_SLUG?.trim(),
     productIds: waffoProductIds,
     webhookPublicKey: env.WAFFO_WEBHOOK_PUBLIC_KEY,
+    mode: waffoMode,
   }) : null;
   const packs = {
     'photo-1': { id: 'photo-1', priceCents: 199, credits: 1, creditKind: 'image' },
@@ -175,7 +179,8 @@ export function getConfig(env, requestOrigin) {
     },
   };
   return {
-    mode, reviewEnabled, publicOrigin, auth, googleAuth, adapters, checkoutWebhookSecret, waffo, waffoProductIds, packs,
+    mode, reviewEnabled, publicOrigin, auth, googleAuth, adapters, checkoutWebhookSecret,
+    waffo, waffoMode, waffoStoreId, waffoProductIds, packs,
     models, kie, allImagesKie, kieOutputScreen, demoPromptSift, reviewBucket, reviewers, ...screeners,
     otpSecret: env.AUTH_OTP_SECRET || env.AUTH_EMAIL_API_KEY,
   };

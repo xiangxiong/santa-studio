@@ -3,6 +3,7 @@ import { WaffoPancake, WebhookEventType, verifyWebhook } from '@waffo/pancake-ts
 
 const checkoutHosts = new Set(['checkout.waffo.ai', 'pancake.waffo.ai', 'pay.waffo.ai']);
 const orderIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const checkoutSessionIdPattern = /^cs_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const productIdPattern = /^PROD_[A-Za-z0-9]{22}$/;
 
 export class WaffoError extends Error {
@@ -20,41 +21,54 @@ function usdCents(value) {
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
-function checkoutLink(result) {
+function checkoutLink(result, { storeSlug, productId, mode }) {
   const url = new URL(result.checkoutUrl);
+  const productIds = url.searchParams.getAll('pid');
+  const { sessionId } = result;
+  const path = url.pathname;
+  const expectedPath = `/${storeSlug}/checkout/${sessionId}`;
   if (url.protocol !== 'https:' || !checkoutHosts.has(url.host) || url.username || url.password
-      || url.hash || !Number.isFinite(Date.parse(result.expiresAt))) {
+      || url.hash || !checkoutSessionIdPattern.test(sessionId)
+      || (storeSlug && path !== expectedPath && path !== '/store' + expectedPath)
+      || productIds.some(id => id !== productId)
+      || (mode === 'live' && url.searchParams.getAll('test').includes('true'))
+      || !(Date.parse(result.expiresAt) > Date.now())) {
     throw new Error('Invalid Waffo checkout response.');
   }
+  if (mode === 'test') url.searchParams.set('test', 'true');
   return url.href;
 }
 
 export function createWaffoCheckoutProvider({
-  merchantId, privateKey, storeId, productIds, webhookPublicKey, timeoutMs = 15_000,
+  merchantId, privateKey, storeId, productIds, webhookPublicKey, mode = 'test', storeSlug, timeoutMs = 15_000,
 }) {
+  if (mode !== 'test' && mode !== 'live') throw new Error('WAFFO_MODE must be test or live.');
   if (!/^MER_[A-Za-z0-9]{22}$/.test(merchantId) || !/^STO_[A-Za-z0-9]{22}$/.test(storeId)) {
     throw new Error('Waffo checkout requires valid WAFFO_MERCHANT_ID and WAFFO_STORE_ID.');
   }
+  if (storeSlug && !/^[a-z0-9][a-z0-9-]*$/.test(storeSlug)) throw new Error('Invalid WAFFO_STORE_SLUG.');
+  const environment = mode === 'live' ? 'prod' : 'test';
   const configuredProducts = Object.values(productIds).filter(Boolean);
   if (!configuredProducts.length || configuredProducts.some(id => !productIdPattern.test(id))
       || new Set(configuredProducts).size !== configuredProducts.length) {
-    throw new Error('Configure valid, distinct Waffo test product IDs for the packs you sell.');
+    throw new Error('Configure valid, distinct Waffo product IDs for the packs you sell.');
   }
 
-  let publicKey;
-  try {
-    publicKey = webhookPublicKey.replace(/\\n/g, '\n').trim();
-    if (!/^-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(publicKey)
-        || createPublicKey(publicKey).asymmetricKeyType !== 'rsa') throw new Error();
-  } catch {
-    throw new Error('WAFFO_WEBHOOK_PUBLIC_KEY must contain a valid test webhook RSA public key.');
+  const publicKey = webhookPublicKey?.replace(/\\n/g, '\n').trim();
+  if (publicKey) {
+    try {
+      if (!/^-----BEGIN (?:RSA )?PUBLIC KEY-----/.test(publicKey)
+          || createPublicKey(publicKey).asymmetricKeyType !== 'rsa') throw new Error();
+    } catch {
+      throw new Error('WAFFO_WEBHOOK_PUBLIC_KEY must contain a valid webhook RSA public key.');
+    }
   }
 
   let client;
   try {
     client = new WaffoPancake({
       merchantId,
-      privateKey,
+      privateKey: privateKey?.replace(/\\n/g, '\n').trim(),
       fetch: async (url, options) => {
         const response = await globalThis.fetch(url, {
           ...options,
@@ -66,23 +80,23 @@ export function createWaffoCheckoutProvider({
       },
     });
   } catch {
-    throw new Error('WAFFO_PRIVATE_KEY must contain a valid test API key in PEM format.');
+    throw new Error('WAFFO_PRIVATE_KEY must contain a valid Waffo API key in PEM format.');
   }
 
-  let sandboxVerified;
-  async function verifySandbox(buyerIdentity) {
-    // API key signatures select their own environment. A portal token is bound to that
-    // environment, and a read under X-Environment: test fails with any production key.
+  let environmentVerified;
+  async function verifyEnvironment(buyerIdentity) {
+    // Signatures select the key's environment. A portal read confirms the issued token
+    // belongs to the desired environment before creating a customer-facing checkout.
     const { token } = await client.auth.issueSessionToken({ storeId, buyerIdentity, purpose: 'portal' });
-    const result = await client.customer(token, { environment: 'test' }).graphql.query({
+    const result = await client.customer(token, { environment }).graphql.query({
       query: 'query { orders { id } }',
     });
     if (result.errors?.length || !Array.isArray(result.data?.orders)) {
-      throw new Error('Waffo test environment verification failed.');
+      throw new Error('Waffo environment verification failed.');
     }
   }
 
-  async function testProductPrice(productId, amountCents) {
+  async function productPrice(productId, amountCents) {
     try {
       const result = await client.graphql.query({
         query: `query VerifyStoreProducts($storeId: String!) {
@@ -105,22 +119,24 @@ export function createWaffoCheckoutProvider({
     } catch {
       // Provider errors can contain details that must stay out of customer-facing responses.
     }
-    throw new WaffoError(502, 'waffo_product_mismatch', 'Verify the active Waffo test product and its USD price.');
+    throw new WaffoError(502, 'waffo_product_mismatch', 'Verify the active Waffo product and its USD price.');
   }
 
   return {
+    mode,
     async createCheckout({ orderId, productId, amountCents, currency, buyerIdentity, returnUrl }) {
-      if (typeof productId !== 'string' || !productIdPattern.test(productId) || currency !== 'USD'
+      if (!orderIdPattern.test(orderId) || !configuredProducts.includes(productId) || currency !== 'USD'
           || !Number.isSafeInteger(amountCents) || amountCents < 1) {
-        throw new WaffoError(502, 'waffo_checkout_failed', 'This pack is not configured for Waffo test checkout.');
+        throw new WaffoError(502, 'waffo_checkout_failed', 'This pack is not configured for Waffo checkout.');
       }
 
-      sandboxVerified ??= verifySandbox(buyerIdentity).catch(() => {
-        sandboxVerified = undefined;
-        throw new WaffoError(502, 'waffo_test_key_failed', 'Waffo test credentials could not be verified.');
+      environmentVerified ??= verifyEnvironment(buyerIdentity).catch(() => {
+        environmentVerified = undefined;
+        const code = mode === 'test' ? 'waffo_test_key_failed' : 'waffo_live_key_failed';
+        throw new WaffoError(502, code, 'Waffo checkout credentials could not be verified.');
       });
-      await sandboxVerified;
-      const price = await testProductPrice(productId, amountCents);
+      await environmentVerified;
+      const price = await productPrice(productId, amountCents);
 
       try {
         const result = await client.checkout.anonymous.create({
@@ -135,22 +151,22 @@ export function createWaffoCheckoutProvider({
             taxCategory: price.taxCategory,
           },
         }, { idempotencyKey: orderId });
-        return { checkoutUrl: checkoutLink(result), expiresAt: result.expiresAt };
+        return { checkoutUrl: checkoutLink(result, { storeSlug, productId, mode }), expiresAt: result.expiresAt };
       } catch {
-        throw new WaffoError(502, 'waffo_checkout_failed', 'Waffo could not create the test checkout.');
+        throw new WaffoError(502, 'waffo_checkout_failed', 'Waffo could not create the checkout.');
       }
     },
 
     verifyWebhook(rawBody, signature) {
       let event;
       try {
-        event = verifyWebhook(rawBody, signature, { publicKey });
+        event = verifyWebhook(rawBody, signature, { environment, publicKey });
       } catch {
         throw new WaffoError(401, 'invalid_signature', 'Payment verification failed.');
       }
 
-      if (event?.mode !== 'test' || event.storeId !== storeId || typeof event.eventType !== 'string') {
-        throw new WaffoError(400, 'invalid_payment', 'The Waffo event does not match this test store.');
+      if (event?.mode !== environment || event.storeId !== storeId || typeof event.eventType !== 'string') {
+        throw new WaffoError(400, 'invalid_payment', 'The Waffo event does not match this store and environment.');
       }
       if (event.eventType !== WebhookEventType.OrderCompleted) return null;
 
@@ -158,6 +174,8 @@ export function createWaffoCheckoutProvider({
       const orderId = payment?.orderMerchantExternalId;
       const providerOrderId = payment?.orderId;
       const productId = payment?.orderMetadata?.santaStudioProductId;
+      // Purchases via an independent product link have neither site correlation field.
+      if (!orderId && !productId) return null;
       const amounts = payment?.listPrice ?? payment;
       const subtotal = usdCents(amounts?.subtotal);
       const tax = usdCents(amounts?.taxAmount);

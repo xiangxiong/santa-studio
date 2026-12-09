@@ -90,10 +90,10 @@ Cloudflare Worker 的家庭照和首页 **Solo Portrait** 可以使用 Google Na
 
 `POST /api/generate` 接收生成请求并返回 JSON。正式单人肖像使用 `tool: "photo"` 和 `template: "solo-portrait"`，以 `photos: [{name, dataUrl}]` 提交一张照片，并传 `confirmedRights: true`。提交后用 `GET /api/generate/{requestId}` 查询。生成或成图检查尚未完成时返回 `202`，成功后返回 `200` 和 `resultUrl`。提交者携带原登录会话访问 `resultUrl` 获取 PNG。兼容的浏览器预览请求可以带 `localPreview: true`、`photos: []` 和 `photoCount`，这类请求只返回 `demo: true` 和 `renderLocation: "browser"` 等元数据，预览由浏览器本地渲染。
 
-## Waffo Pancake 测试支付
+## Waffo Pancake 照片套餐
 
-1. 在 Waffo 商户后台切到 **Test Mode**。在 **API & Development → API Keys** 创建测试密钥，将该页的 Merchant ID 和下载的 RSA 私钥保存到服务端 `WAFFO_MERCHANT_ID` 和 `WAFFO_PRIVATE_KEY`。将目标店铺的 `STO_…` 写入 `WAFFO_STORE_ID`。[API 认证](https://docs.waffo.ai/api-reference/authentication)
-2. 在 **Products** 创建或核对下表的五个一次性测试商品，将各自的 `PROD_…` 写入对应变量。金额为项目套餐的美元税前价格，结账页会按买家所在地显示适用税额。
+1. 在 Waffo 商户后台切到 **Test Mode**。在 **API & Development → API Keys** 创建测试密钥，将该页的 Merchant ID 和下载的 RSA 私钥保存到服务端 `WAFFO_MERCHANT_ID` 和 `WAFFO_PRIVATE_KEY`。将店铺 `STO_…` 写入 `WAFFO_STORE_ID`，将收银台路径中的店铺名称写入 `WAFFO_STORE_SLUG`。[API 认证](https://docs.waffo.ai/api-reference/authentication)
+2. 在 **Products** 创建或核对要销售的一次性测试商品，将各自的 `PROD_…` 写入对应变量。金额为项目套餐的美元税前价格，结账页会按买家所在地显示适用税额。
 
    | 环境变量 | 套餐 | 美元价格 |
    | --- | --- | ---: |
@@ -103,15 +103,13 @@ Cloudflare Worker 的家庭照和首页 **Solo Portrait** 可以使用 Google Na
    | `WAFFO_PRODUCT_VIDEO` | 480p 视频 1 次 | 4.99 |
    | `WAFFO_PRODUCT_VIDEO_HD` | 720p 视频 1 次 | 9.99 |
 
-3. 在测试部署中设 `WAFFO_MODE=test`、`PUBLIC_ORIGIN=https://你的测试域名`，并留空 `CHECKOUT_ENDPOINT`。独立测试环境使用自己的 D1 数据库，本地 Node 测试使用单独的 `STUDIO_STATE_FILE`。如果配置了 `VIDEO_PRICE_CENTS` 或 `VIDEO_HD_PRICE_CENTS`，测试商品价格也应与之对应。可以先配置一个商品联调，其余套餐需要各自的测试商品 ID 才能下单。
-4. 在目标店铺的 **Settings → Webhooks → Test Mode** 添加 **Raw** Webhook，地址为 `https://你的测试域名/api/payment/waffo/webhook`，订阅 `order.completed`，将 Test Mode 的验签公钥配置为 `WAFFO_WEBHOOK_PUBLIC_KEY`。本地转发时使用当前 Pancake CLI 监听会话的公钥。实际测试支付仍要求 `PUBLIC_ORIGIN` 为买家可访问的 HTTPS 地址。[Webhook 配置](https://docs.waffo.ai/guides/webhooks)
-5. 在测试站选择套餐并完成 Waffo 测试付款，点击收银台的 **Done** 回到 Santa Studio。站点收到签名有效的测试支付通知，并校验店铺、订单、商品、币种和金额后发放额度。重复通知只处理一次。直接离开收银台的订单保持待支付，未付款时余额不变。[测试模式](https://docs.waffo.ai/features/test-mode)
+3. 测试 Worker 使用独立 D1 和已配置的 Google 登录。设 `WAFFO_MODE=test`、`PUBLIC_ORIGIN=https://你的测试域名`，并留空 `CHECKOUT_ENDPOINT`。本地 Node 演示使用单独的 `STUDIO_STATE_FILE`，只支持 Waffo Test Mode。
+4. 在目标店铺的 **Settings → Webhooks → Test Mode** 添加 **Raw** Webhook，地址为 `https://你的测试域名/api/payment/waffo/webhook`，订阅 `order.completed`。SDK 按环境选择官方验签公钥。使用 Pancake CLI 转发时，把当前监听会话公钥配置为 `WAFFO_WEBHOOK_PUBLIC_KEY`。[Webhook 配置](https://docs.waffo.ai/guides/webhooks)
+5. 登录 Google 后选择套餐，并确认收银台显示 Test Mode。使用 Waffo 测试卡完成付款，点击 **Done** 回到定价页。核对测试额度到账、同一通知重复发送只发放一次，以及离开收银台时额度不变。[测试模式](https://docs.waffo.ai/features/test-mode)
 
-Business Details 的 KYB 审核用于正式收款。当前 Waffo 接入配置支持测试模式，测试额度独立绑定浏览器会话。`npm test` 可以用测试签名和模拟的 Waffo API 验证本地结账与到账流程。[Business Details](https://docs.waffo.ai/settings/business-details)
+生产发布使用 `WAFFO_MODE=live`、正式 API 凭据和 `ai-christmas-photo-generator-yeieo5s3` 店铺。将三个正式商品 `PROD_4emSGgu3TsrhSCV4XKaOwD`、`PROD_1J00AwrPZV6utFhuHQiraM`、`PROD_4yfLBpN5P5J9YhVXsJZzW8` 分别配置给 1、3、12 张套餐。在 Live Mode 注册 `https://rapvideo.tech/api/payment/waffo/webhook`，订阅 `order.completed`。店铺须通过 Waffo 正式收款审核。[Business Details](https://docs.waffo.ai/settings/business-details)
 
-生产 Worker 的真实生成和结账需要登录 Google 账号。真实图像生成的首张试用按账户计，演示和 Waffo 测试额度可用于演示输出。迁移已有付费订单时，应先从支付供应商核对历史付款再导入账户余额。
-
-已通过本地测试验证真实适配器的契约、回调重复投递和账户恢复。实际模型效果、真实付款和对外邮件需要已配置的服务与有效凭据。
+Worker 为每笔购买创建新的收银台会话，并把站内订单 ID 传给 Waffo。验签后还会匹配环境、店铺、订单、商品、币种和金额。正式额度绑定原 Google 账号，可用于家庭照和 Solo Portrait；测试额度单独统计。用户返回定价页后，订单状态由服务端确认。[Waffo 结账会话](https://docs.waffo.ai/api-reference/endpoints/orders/create-checkout-session)
 
 ## 客服与内容审核
 

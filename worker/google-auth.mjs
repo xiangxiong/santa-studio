@@ -45,6 +45,8 @@ function safeReturnTo(value) {
     || /[\\\x00-\x20\x7f]/.test(value)) return '/login';
   const target = new URL(value, 'https://studio.invalid');
   if (target.origin !== 'https://studio.invalid' || !returnPaths.has(target.pathname)) return '/login';
+  const pack = target.searchParams.get('pack');
+  if (target.pathname === '/pricing' && /^photo-(?:1|3|12)$/.test(pack ?? '')) return '/pricing?pack=' + pack;
   const template = target.searchParams.get('template');
   return /^[a-z0-9-]{1,80}$/.test(template ?? '') ? target.pathname + '?template=' + template : target.pathname;
 }

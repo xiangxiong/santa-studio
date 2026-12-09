@@ -3,7 +3,7 @@ import { HttpError, json, readObject } from './http.mjs';
 import { getConfig } from './providers.mjs';
 import { getSession, logout, startLogin, verifyLogin } from './identities.mjs';
 import { balance, generate, pollGeneration, repeatPhotoPreview, resumeGeneration } from './generation.mjs';
-import { checkout, checkoutStatus, paymentWebhook } from './checkout.mjs';
+import { checkout, checkoutStatus, paymentWebhook, testCheckoutCredits, waffoCheckoutPacks } from './checkout.mjs';
 import { requireUnrestricted, submitSupport, ticketStatus } from './support.mjs';
 import { familyImage, isFamilyImageResult } from './kie-media.mjs';
 import { completeGoogleSignIn, startGoogleSignIn } from './google-auth.mjs';
@@ -26,12 +26,13 @@ async function sessionView(db, session, config) {
   const credits = await balance(db, session, config);
   return {
     ...credits,
+    ...(config.waffoMode === 'test' && { testCheckoutCredits: await testCheckoutCredits(db, session) }),
     email: session.verified || (config.mode === 'demo' && !config.googleAuth && !config.auth) ? session.email : null,
     models: config.models,
     modes: {
       image: config.adapters.image || config.allImagesKie ? 'live' : 'demo',
       video: config.adapters.video ? 'live' : 'demo',
-      checkout: config.waffo ? 'test' : config.adapters.checkout ? 'live' : config.mode === 'demo' ? 'demo' : 'unavailable',
+      checkout: config.waffoMode ?? (config.adapters.checkout ? 'live' : config.mode === 'demo' ? 'demo' : 'unavailable'),
       auth: config.googleAuth ? 'google' : config.auth ? 'live' : config.mode === 'demo' ? 'demo' : 'unavailable',
     },
     capabilities: {
@@ -43,6 +44,7 @@ async function sessionView(db, session, config) {
       familyManualReview: config.models.family?.mode === 'live' && config.kie.manual && !config.kie.direct,
       photoManualReview: config.models.photo?.mode === 'live' && config.kie.manual && !config.kie.direct,
       kieAutomaticOutputReview: config.kie?.direct === true,
+      ...(config.waffo && { checkoutPacks: waffoCheckoutPacks(config) }),
     },
   };
 }

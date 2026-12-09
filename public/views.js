@@ -394,21 +394,22 @@ function process() {
   </div></section>`;
 }
 
-function pricing() {
+function pricing(selectedPack = 'photo-3') {
   return `<section id="pricing" class="content-section pricing">
     <h2>One-time holiday photo packs</h2>
-    <p data-photo-checkout-only>Try your first photo free with a small watermark. Unlock watermark-free 2K downloads only when you want more.</p>
-    <p id="pricing-unavailable" hidden></p>
+    <p>Buy credits for supported live Christmas photo styles.</p>
+    <p id="pricing-unavailable" class="minor" role="status">Checking checkout availability…</p>
+    <p id="pricing-feedback" class="feedback" role="status" aria-live="polite"></p>
     <div id="pricing-grid" class="pricing-grid">
-      ${packs.map((p, i) => `<article class="price-card ${i === 1 ? 'selected' : ''}" data-plan-card="${p.id}">
+      ${packs.map(p => `<article class="price-card ${p.id === selectedPack ? 'selected' : ''}" data-plan-card="${p.id}">
         <span class="price-tag">${p.tag}</span><h3>${p.title}</h3>
-        <p>Use across all portrait, room, card and PFP editors.</p><p class="price">${p.price}</p>
+        <p>Use with supported styles, including family photos and Solo Portrait.</p><p class="price">${p.price}</p>
         <p class="minor">${p.title.toLowerCase()} · fixed 2K</p>
-        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Works on portraits, rooms &amp; 1:1 PFPs</li><li>Combine up to 4 separate photos</li><li>Failed generations refund credits</li><li>Credits valid for 365 days</li></ul>
-        <div class="price-actions" data-photo-checkout-only><button class="button secondary" type="button" data-plan="${p.id}" aria-pressed="${i === 1}">${i === 1 ? 'Selected' : 'Select plan'}</button><button class="button primary" type="button" data-buy="${p.id}">Buy</button></div>
+        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Combine up to 4 photos in supported family styles</li><li>Failed generations refund credits</li><li>Credits valid for 365 days</li></ul>
+        <div class="price-actions"><button class="button primary" type="button" data-buy="${p.id}" aria-label="Buy ${p.title}" disabled>Buy</button></div>
       </article>`).join('')}
     </div>
-    <p class="minor"><span data-photo-checkout-only>One-time payment. No recurring subscription. </span><a href="/refunds">Refund policy</a> · <a href="/models">AI model disclosures</a></p>
+    <p class="minor">One-time payment. <a href="/refunds">Refund policy</a> · <a href="/models">AI model disclosures</a></p>
   </section>`;
 }
 
@@ -475,7 +476,10 @@ export function renderPage(slug, tool, style, session, loginChallenge, search = 
     </article></main>`;
   else if (slug === 'models') body = modelsPage();
   else if (slug === 'support') body = customerSupportPage(search);
-  else if (slug === 'pricing') body = `<main>${pricing()}</main>`;
+  else if (slug === 'pricing') {
+    const selectedPack = new URLSearchParams(search).get('pack');
+    body = `<main>${pricing(packs.some(pack => pack.id === selectedPack) ? selectedPack : undefined)}</main>`;
+  }
   else if (tool?.kind === 'home') body = `<main>${homeHero(tool, style, search)}${discovery()}${comparisons()}${templatesBlock()}${photoGuide()}${familyGuide()}${process()}${pricing()}${faq(tool)}</main>`;
   else if (tool) body = `<main>${toolHero(tool, style, search)}${pfpGallery(tool)}${toolGuide(tool)}${process()}${tool.kind === 'video' ? '' : pricing()}${relatedTools(tool)}${faq(tool)}</main>`;
   else body = supportPage(slug) || '<main class="support-shell"><article class="support-card"><h1>Page not found</h1><a href="/">Go to Christmas PFP</a></article></main>';

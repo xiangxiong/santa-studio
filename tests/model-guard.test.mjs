@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomUUID, verify } from 'node:crypto
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { handleApi } from '../worker/api.mjs';
-import { checkout, checkoutStatus } from '../worker/checkout.mjs';
+import { checkout, checkoutStatus, paymentWebhook, testCheckoutCredits, waffoCheckoutPacks } from '../worker/checkout.mjs';
 import {
   balance, decideManualReview, generate, listManualReviews, pollGeneration, readManualReviewImage,
 } from '../worker/generation.mjs';
@@ -723,6 +723,132 @@ test('checkout and support use the same Google account wallet across email chang
     .run(googleSession.walletId, 'restricted', 'Fixture restriction', Date.now());
   await assert.rejects(requireUnrestricted(db, updatedGoogleSession), { code: 'account_restricted' });
   await requireUnrestricted(db, otherGoogleSession);
+});
+
+test('Waffo checkout binds three hosted photo packs to Google and settles each mode once', sqliteRequired, async t => {
+  const { sql, db } = localDatabase(t);
+  const studio = getConfig({
+    GOOGLE_CLIENT_ID: 'santa-studio-fixture.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
+    KIE_FAMILY_ENABLED: 'true', KIE_API_KEY: 'fixture-kie-key', KIE_ALL_IMAGES: 'false',
+  }, origin);
+  const storeId = 'STO_' + 'S'.repeat(22);
+  const products = {
+    'photo-1': 'PROD_' + 'A'.repeat(22),
+    'photo-3': 'PROD_' + 'B'.repeat(22),
+    'photo-12': 'PROD_' + 'C'.repeat(22),
+  };
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const checkoutEnv = {
+    DB: { withSession: () => db },
+    GOOGLE_CLIENT_ID: 'santa-studio-fixture.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
+    KIE_FAMILY_ENABLED: 'true', KIE_API_KEY: 'fixture-kie-key', KIE_ALL_IMAGES: 'false',
+    WAFFO_STORE_ID: storeId, WAFFO_STORE_SLUG: 'studio', WAFFO_MERCHANT_ID: 'MER_' + 'A'.repeat(22),
+    WAFFO_PRIVATE_KEY: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    WAFFO_PRODUCT_PHOTO_1: products['photo-1'], WAFFO_PRODUCT_PHOTO_3: products['photo-3'],
+    WAFFO_PRODUCT_PHOTO_12: products['photo-12'],
+  };
+  for (const mode of ['test', 'live']) {
+    const url = new URL('/api/session', origin);
+    const response = await handleApi(new Request(url), { ...checkoutEnv, WAFFO_MODE: mode }, url);
+    assert.equal(response.status, 200);
+    const session = await response.json();
+    assert.equal(session.modes.checkout, mode);
+    assert.deepEqual(session.capabilities.checkoutPacks, Object.keys(products));
+    assert.equal(session.testCheckoutCredits, mode === 'test' ? 0 : undefined);
+  }
+  const hostedOrigins = [];
+  function checkoutConfig(mode) {
+    return {
+      ...studio, waffoMode: mode, waffoStoreId: storeId, waffoProductIds: products,
+      waffo: {
+        async createCheckout(details) {
+          hostedOrigins.push([mode, details]);
+          await new Promise(resolve => setTimeout(resolve, 20));
+          return {
+            checkoutUrl: 'https://pancake.waffo.ai/store/studio/checkout/cs_' + details.orderId,
+            expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          };
+        },
+        verifyWebhook(raw, signature) {
+          assert.equal(signature, 'verified-by-provider-fixture');
+          const event = JSON.parse(raw);
+          if (event.type === 'expired') return null;
+          const { type, ...delivery } = event;
+          return delivery;
+        },
+      },
+    };
+  }
+  function deliver(config, event) {
+    const path = origin + '/api/payment/waffo/webhook';
+    return paymentWebhook(db, new Request(path, {
+      method: 'POST', headers: { 'x-waffo-signature': 'verified-by-provider-fixture' }, body: JSON.stringify(event),
+    }), config, 'waffo');
+  }
+
+  const testConfig = checkoutConfig('test');
+  const production = checkoutConfig('live');
+  assert.deepEqual(waffoCheckoutPacks(production), Object.keys(products));
+  assert.deepEqual(waffoCheckoutPacks({ ...production, kie: null }), []);
+  const input = { pack: 'photo-3', requestId: randomUUID() };
+  await assert.rejects(checkout(db, session, input, testConfig), { code: 'sign_in_required' });
+  await assert.rejects(checkout(db, session, input, production), { code: 'sign_in_required' });
+  assert.equal(hostedOrigins.length, 0);
+
+  const [testOrder, repeat] = await Promise.all([
+    checkout(db, googleSession, input, testConfig), checkout(db, updatedGoogleSession, input, testConfig),
+  ]);
+  assert.deepEqual(repeat, testOrder);
+  assert.equal(hostedOrigins.length, 1);
+  assert.deepEqual(hostedOrigins[0], ['test', {
+    orderId: testOrder.orderId, productId: products['photo-3'], amountCents: 499, currency: 'USD',
+    buyerIdentity: testOrder.orderId, returnUrl: origin + '/pricing?checkout=returned&order=' + testOrder.orderId,
+  }]);
+  const paid = {
+    orderId: testOrder.orderId, providerOrderId: 'ORD_' + 'A'.repeat(22),
+    productId: products['photo-3'], amountCents: 499, currency: 'USD',
+  };
+  await assert.rejects(checkoutStatus(db, otherGoogleSession, testOrder.orderId), { code: 'not_found' });
+  await assert.rejects(deliver(production, paid), { code: 'invalid_payment' });
+  await assert.rejects(deliver({ ...testConfig, waffoStoreId: 'wrong-store' }, paid), { code: 'invalid_payment' });
+  await assert.rejects(deliver(testConfig, { ...paid, amountCents: 990 }), { code: 'invalid_payment' });
+  await assert.rejects(deliver(testConfig, { ...paid, productId: products['photo-12'] }), { code: 'invalid_payment' });
+  await assert.rejects(deliver(testConfig, { ...paid, currency: 'EUR' }), { code: 'invalid_payment' });
+  await deliver(testConfig, { ...paid, type: 'expired' });
+  assert.deepEqual(await checkoutStatus(db, updatedGoogleSession, testOrder.orderId), { status: 'pending' });
+  assert.equal(await testCheckoutCredits(db, updatedGoogleSession), 0);
+  await Promise.all([deliver(testConfig, paid), deliver(testConfig, paid)]);
+  assert.deepEqual(await checkoutStatus(db, updatedGoogleSession, testOrder.orderId), { status: 'paid' });
+  assert.equal(await testCheckoutCredits(db, updatedGoogleSession), 3);
+  assert.equal((await balance(db, updatedGoogleSession, production)).familyBalance.credits, 0);
+
+  const liveOrder = await checkout(db, googleSession, input, production);
+  assert.notEqual(liveOrder.orderId, testOrder.orderId);
+  const livePayment = { ...paid, orderId: liveOrder.orderId };
+  await assert.rejects(deliver(testConfig, livePayment), { code: 'invalid_payment' });
+  await Promise.all([deliver(production, livePayment), deliver(production, livePayment)]);
+  assert.equal((await balance(db, updatedGoogleSession, production)).familyBalance.credits, 3);
+  assert.equal(await testCheckoutCredits(db, updatedGoogleSession), 3);
+  assert.equal(await testCheckoutCredits(db, otherGoogleSession), 0);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS total FROM credits').get().total, 2);
+
+  for (const pack of ['photo-1', 'photo-12']) {
+    const order = await checkout(db, googleSession, { pack, requestId: randomUUID() }, production);
+    const { orderId, productId, amountCents } = hostedOrigins.at(-1)[1];
+    assert.equal(orderId, order.orderId);
+    assert.equal(productId, products[pack]);
+    assert.equal(amountCents, pack === 'photo-1' ? 199 : 990);
+    await assert.rejects(deliver(production, { ...livePayment, orderId, productId, amountCents }), { code: 'invalid_payment' });
+    const providerOrderId = 'ORD_' + (pack === 'photo-1' ? 'B' : 'C').repeat(22);
+    const otherPackPayment = { ...livePayment, orderId, productId, amountCents, providerOrderId };
+    await deliver(production, otherPackPayment);
+    await deliver(production, otherPackPayment);
+    assert.deepEqual(await checkoutStatus(db, googleSession, orderId), { status: 'paid' });
+  }
+  const unpaidOrder = await checkout(db, googleSession, { pack: 'photo-3', requestId: randomUUID() }, production);
+  sql.prepare('UPDATE checkout_orders SET checkout_expires_at = 0 WHERE id = ?').run(unpaidOrder.orderId);
+  assert.deepEqual(await checkoutStatus(db, googleSession, unpaidOrder.orderId), { status: 'expired' });
+  assert.equal((await balance(db, googleSession, production)).familyBalance.credits, 16);
 });
 
 test('Kie failures release the reservation and repeated requests never recreate an ambiguous or failed task', sqliteRequired, async (t) => {

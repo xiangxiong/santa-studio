@@ -73,9 +73,8 @@ function walletId(session, live) {
 
 export function repeatPhotoPreview(config) {
   if (config.mode !== 'production' || config.adapters.image) return false;
-  // Hosted live checkout credits apply to the verified account's live generation.
-  // Only Waffo test photo packs can fund the production demo wallet.
-  return !config.waffo || !Object.values(config.packs).some(
+  // Account-level Waffo purchases do not fund browser previews. Legacy test packs used the session wallet.
+  return Boolean(config.waffoMode) || !config.waffo || !Object.values(config.packs).some(
     ({ id, creditKind }) => creditKind === 'image' && config.waffoProductIds[id],
   );
 }

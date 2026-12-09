@@ -5,19 +5,20 @@ import { callProvider, providerUrl } from './providers.mjs';
 const orderIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const day = 86_400_000;
 const duplicateWaits = [0, 50, 125, 250, 500, 750, 1000, 1500, 2000];
+const waffoProviders = { test: 'waffo-test', live: 'waffo-live' };
 
-async function orderForRequest(db, { walletId, requestId, pack, provider, productId = null }) {
+async function orderForRequest(db, { walletId, requestId, pack, provider, productId = null, storeId = null }) {
   const order = await db.prepare(`
     INSERT INTO checkout_orders (
       id, wallet_id, request_id, pack_id, provider, product_id, currency,
-      amount_cents, credit_kind, credit_count, created_at
+      amount_cents, credit_kind, credit_count, created_at, store_id
     )
-    VALUES (?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?, ?)
     ON CONFLICT(wallet_id, provider, request_id) DO NOTHING
     RETURNING *
   `).bind(
     crypto.randomUUID(), walletId, requestId, pack.id, provider, productId,
-    pack.priceCents, pack.creditKind, pack.credits, Date.now(),
+    pack.priceCents, pack.creditKind, pack.credits, Date.now(), storeId,
   ).first();
 
   return order ?? await db.prepare(`
@@ -27,19 +28,18 @@ async function orderForRequest(db, { walletId, requestId, pack, provider, produc
 
 function validateCheckoutRetry(order, pack) {
   const now = Date.now();
-  if (!order || order.pack_id !== pack.id || now - order.created_at >= day ||
+  if (!order || order.pack_id !== pack.id || (order.checkout_expires_at === null && now - order.created_at >= day) ||
       (order.checkout_expires_at !== null && now >= order.checkout_expires_at)) {
     throw new HttpError(409, 'checkout_request_conflict', 'Start a new checkout for this pack.');
   }
 }
 
-async function hostedCheckout(db, order, pack, config, sessionId) {
+async function hostedCheckout(db, order, pack, config) {
   const token = crypto.randomUUID();
   // The upstream client reuses the order ID as its idempotency key. The database lease
   // also prevents separate Worker isolates from calling it for the same order at once.
-  const allowance = order.provider === 'waffo-test'
-    ? 70_000
-    : (config.adapters.checkout.timeoutMs ?? 120_000) + 10_000;
+  const isWaffo = order.provider === waffoProviders[config.waffoMode];
+  const allowance = isWaffo ? 70_000 : (config.adapters.checkout.timeoutMs ?? 120_000) + 10_000;
   let claimed = false;
   for (const wait of duplicateWaits) {
     if (wait) {
@@ -63,15 +63,15 @@ async function hostedCheckout(db, order, pack, config, sessionId) {
   if (!claimed) throw new HttpError(409, 'checkout_in_progress', 'Checkout is being prepared. Please retry shortly.');
 
   try {
-    const returnUrl = config.publicOrigin + '/?checkout=returned&order=' + order.id;
+    const returnUrl = config.publicOrigin + (isWaffo ? '/pricing' : '/') + '?checkout=returned&order=' + order.id;
     let upstream;
-    if (order.provider === 'waffo-test') {
+    if (isWaffo) {
       upstream = await config.waffo.createCheckout({
         orderId: order.id,
         productId: order.product_id,
         amountCents: order.amount_cents,
         currency: order.currency,
-        buyerIdentity: sessionId,
+        buyerIdentity: order.id,
         returnUrl,
       });
     } else {
@@ -86,9 +86,9 @@ async function hostedCheckout(db, order, pack, config, sessionId) {
       });
     }
     const checkoutUrl = providerUrl(upstream.checkoutUrl);
-    const expiry = order.provider === 'waffo-test' ? Date.parse(upstream.expiresAt) : null;
+    const expiry = isWaffo ? Date.parse(upstream.expiresAt) : null;
     if (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.now())) {
-      throw new HttpError(502, 'waffo_checkout_failed', 'Waffo returned an expired test checkout.');
+      throw new HttpError(502, 'waffo_checkout_failed', 'Waffo returned an expired checkout.');
     }
     const saved = await db.prepare(`
       UPDATE checkout_orders SET
@@ -116,9 +116,10 @@ function invalidPayment() {
 
 async function settleOrder(db, event) {
   const now = Date.now();
-  const source = { generic: 'live', 'waffo-test': 'test', demo: 'demo' }[event.provider];
-  const match = `id = ? AND provider = ? AND currency = ? AND amount_cents = ? AND product_id IS ?`;
-  const args = [event.orderId, event.provider, event.currency, event.amountCents, event.productId ?? null];
+  const source = { generic: 'live', 'waffo-test': 'test', 'waffo-live': 'live', demo: 'demo' }[event.provider];
+  const match = `id = ? AND provider = ? AND currency = ? AND amount_cents = ? AND product_id IS ?
+    AND (store_id IS ? OR (store_id IS NULL AND provider = 'waffo-test'))`;
+  const args = [event.orderId, event.provider, event.currency, event.amountCents, event.productId ?? null, event.storeId ?? null];
   const providerOrderId = event.providerOrderId ?? null;
   try {
     const [, , checked] = await db.batch([
@@ -147,6 +148,26 @@ async function settleOrder(db, event) {
   }
 }
 
+function livePackAvailable(pack, config) {
+  if (pack.creditKind !== 'image') return Boolean(config.adapters.video);
+  return Boolean(config.adapters.image || (config.kie && (
+    config.allImagesKie || config.models.family?.mode === 'live' || config.models.photo?.mode === 'live'
+  )));
+}
+
+export function waffoCheckoutPacks(config) {
+  return Object.values(config.packs).filter(pack => config.waffoProductIds[pack.id] &&
+    (config.waffoMode === 'test' || livePackAvailable(pack, config))).map(pack => pack.id);
+}
+
+export async function testCheckoutCredits(db, session) {
+  if (!session.verified || !session.walletId) return 0;
+  const total = await db.prepare(`SELECT COALESCE(SUM(remaining), 0) AS credits
+    FROM credits WHERE wallet_id = ? AND source = 'test' AND kind = 'image' AND expires_at > ?`)
+    .bind(session.walletId, Date.now()).first();
+  return total.credits;
+}
+
 export async function checkout(db, session, input, config) {
   const pack = typeof input.pack === 'string' && Object.hasOwn(config.packs, input.pack)
     ? config.packs[input.pack]
@@ -156,14 +177,24 @@ export async function checkout(db, session, input, config) {
   const requestId = typeof input.requestId === 'string' && orderIdPattern.test(input.requestId)
     ? input.requestId : crypto.randomUUID();
   if (config.waffo) {
+    if (!session.verified || !session.walletId) {
+      throw new HttpError(401, 'sign_in_required', 'Sign in with Google to continue.');
+    }
     const productId = config.waffoProductIds[pack.id];
     if (!productId) {
-      throw new HttpError(503, 'checkout_product_missing', 'This pack is not configured for Waffo test checkout.');
+      throw new HttpError(503, 'checkout_product_missing', 'This pack is not configured for Waffo checkout.');
+    }
+    if (config.waffoMode === 'live' && !livePackAvailable(pack, config)) {
+      throw new HttpError(503, 'generation_unavailable', 'Live generation is not configured for this pack.');
     }
     const order = await orderForRequest(db, {
-      walletId: 's:' + session.id, pack, provider: 'waffo-test', requestId, productId,
+      walletId: session.walletId, pack, provider: waffoProviders[config.waffoMode],
+      requestId, productId, storeId: config.waffoStoreId,
     });
-    return { demo: false, ...await hostedCheckout(db, order, pack, config, session.id) };
+    if (order.product_id !== productId || order.store_id !== config.waffoStoreId) {
+      throw new HttpError(409, 'checkout_request_conflict', 'Start a new checkout for this pack.');
+    }
+    return { demo: false, ...await hostedCheckout(db, order, pack, config) };
   }
 
   if (config.adapters.checkout) {
@@ -178,7 +209,7 @@ export async function checkout(db, session, input, config) {
     const order = await orderForRequest(db, {
       walletId: wallet, pack, provider: 'generic', requestId,
     });
-    return { demo: false, ...await hostedCheckout(db, order, pack, config, session.id) };
+    return { demo: false, ...await hostedCheckout(db, order, pack, config) };
   }
 
   if (config.mode === 'production') {
@@ -197,12 +228,14 @@ export async function checkout(db, session, input, config) {
 
 export async function checkoutStatus(db, session, orderId) {
   const order = orderIdPattern.test(orderId) && await db.prepare(`
-    SELECT wallet_id, paid_at FROM checkout_orders WHERE id = ?
+    SELECT wallet_id, paid_at, checkout_expires_at FROM checkout_orders WHERE id = ?
   `).bind(orderId).first();
   if (!order || (order.wallet_id !== 's:' + session.id && order.wallet_id !== accountWallet(session))) {
     throw new HttpError(404, 'not_found', 'This checkout order could not be found.');
   }
-  return { status: order.paid_at === null ? 'pending' : 'paid' };
+  if (order.paid_at !== null) return { status: 'paid' };
+  if (order.checkout_expires_at !== null && order.checkout_expires_at <= Date.now()) return { status: 'expired' };
+  return { status: 'pending' };
 }
 
 async function genericPayment(request, config) {
@@ -238,7 +271,9 @@ export async function paymentWebhook(db, request, config, provider) {
     if (!config.waffo) throw new HttpError(404, 'not_found', 'The Waffo webhook is disabled.');
     const raw = await readText(request, 128 * 1024);
     const event = config.waffo.verifyWebhook(raw, request.headers.get('x-waffo-signature'));
-    if (event) await settleOrder(db, { ...event, provider: 'waffo-test' });
+    if (event) {
+      await settleOrder(db, { ...event, provider: waffoProviders[config.waffoMode], storeId: config.waffoStoreId });
+    }
   } else {
     if (!config.adapters.checkout || !config.checkoutWebhookSecret) {
       throw new HttpError(404, 'not_found', 'The payment webhook is disabled.');

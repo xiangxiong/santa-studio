@@ -154,10 +154,11 @@ test('Google OAuth verifies the browser, token claims, and ownership of legacy w
   assert.equal(returning.session.email, 'new@example.org');
 
   const external = await client(db);
-  const secondary = await start(external, '/pricing', 'secondary-email', {
+  const secondary = await start(external, '/pricing?pack=photo-12&untrusted=value', 'secondary-email', {
     sub: 'google-person-2', email: 'member@example.org',
   });
-  await completeGoogleSignIn(db, external.session, config, callback(secondary, { code: 'secondary-email' }));
+  assert.deepEqual(await completeGoogleSignIn(db, external.session, config, callback(secondary, { code: 'secondary-email' })),
+    { returnTo: '/pricing?pack=photo-12' });
   assert.equal(accountWallet(external.session), 'g:google-person-2');
   await logout(db, external.session);
   assert.equal(accountWallet((await client(db, external.cookie())).session), null);
