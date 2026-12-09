@@ -1,6 +1,6 @@
 import { renderDemo, watermarkImage } from './media.js';
 import { cardPdf } from './card-print.js';
-import { artwork, escape, familyReviewSlug, getTool, packs, ratios, renderPage, sectionsFor, styleFor } from './views.js';
+import { artwork, escape, familyReviewSlug, getTool, packs, photoCreditsDialog, ratios, renderPage, sectionsFor, styleFor } from './views.js';
 import { pageMetadata } from './seo.js';
 import { bindAdminReview } from './admin-review.js';
 import { bindSupportForms, modelDescription } from './service-pages.js';
@@ -428,16 +428,23 @@ function checkoutSignInLink(pack) {
 }
 
 function syncPricing() {
-  const pricingStatus = $('#pricing-unavailable');
-  if (!pricingStatus) return;
-  const buttons = $$('#pricing-grid [data-buy]');
-  const enabled = buttons.filter(button => checkoutPackAvailable(button.dataset.buy));
-  buttons.forEach(button => { button.disabled = openingCheckout || !enabled.includes(button); });
-  const mode = session?.modes?.checkout;
-  pricingStatus.textContent = !session ? 'Checking checkout availability…'
-    : !enabled.length ? 'Photo packs are currently unavailable.'
-      : mode === 'test' ? 'Test checkout uses simulated payments and test credits.' : '';
-  pricingStatus.hidden = !pricingStatus.textContent;
+  for (const [grid, status] of [
+    ['#pricing-grid', '#pricing-unavailable'], ['#photo-credits-grid', '#photo-credits-availability'],
+  ]) {
+    const notice = $(status);
+    if (!notice) continue;
+    const buttons = $$(grid + ' [data-buy]');
+    let hasPack = false;
+    for (const button of buttons) {
+      const available = checkoutPackAvailable(button.dataset.buy);
+      button.disabled = openingCheckout || !available;
+      hasPack ||= available;
+    }
+    notice.textContent = !session ? 'Checking checkout availability…'
+      : !hasPack ? 'Photo packs are currently unavailable.'
+        : session.modes?.checkout === 'test' ? 'Test checkout uses simulated payments and test credits.' : '';
+    notice.hidden = !notice.textContent;
+  }
 }
 
 function syncSession() {
@@ -596,6 +603,7 @@ async function generate(event) {
   const pendingJob = currentReviewJob();
   const startSaved = canStartSavedGeneration(pendingJob) && event.submitter?.hasAttribute('data-start-saved-generation');
   let reviewedGeneration = Boolean(pendingJob);
+  let showPhotoPacks = false;
   if (pendingJob && pendingJob.templateId !== selected.id) {
     selected = styleFor(tool, pendingJob.templateId);
     clearResult();
@@ -713,6 +721,10 @@ async function generate(event) {
       : error.message || 'Something went wrong. Please try again.';
     const uncertainJob = error.code === 'kie_submission_unknown' && currentReviewJob();
     announce(uncertainJob ? `${message} Include request ID ${uncertainJob.requestId} when contacting support.` : message, 'error');
+    if (error.code === 'insufficient_credits' && settings.kind !== 'video' && generationMode(settings.kind) === 'live') {
+      showPhotoPacks = true;
+      return;
+    }
     if (['account_restricted', 'content_blocked', 'moderation_review', 'content_removed', 'result_removed', 'kie_submission_unknown'].includes(error.code)) {
       const link = document.createElement('a');
       link.className = 'button secondary retry-button';
@@ -743,6 +755,7 @@ async function generate(event) {
     $('#inline-actions').append(button);
   } finally {
     setBusy(false);
+    if (showPhotoPacks) openPhotoCreditsDialog(event.submitter ?? $('#generate'));
   }
 }
 
@@ -826,8 +839,23 @@ function closeCheckout() {
   dialogLayer.replaceChildren();
 }
 
-function announceCheckout(message, status = '', inPricing = true) {
-  const feedback = inPricing && $('#pricing-feedback');
+function openPhotoCreditsDialog(trigger) {
+  if ($('dialog[open]', dialogLayer)) return;
+  dialogLayer.innerHTML = photoCreditsDialog();
+  const dialog = $('#photo-credits-dialog', dialogLayer);
+  dialog.addEventListener('close', () => {
+    if (!dialog.isConnected) return;
+    dialog.remove();
+    trigger?.focus();
+  }, { once: true });
+  syncPricing();
+  dialog.showModal();
+}
+
+function announceCheckout(message, status = '', placement = 'pricing') {
+  const feedback = placement === 'credits' ? $('#photo-credits-feedback')
+    : placement === 'pricing' ? $('#pricing-feedback') : null;
+  if (placement === 'credits' && !feedback) return;
   if (!feedback) {
     announce(message, status);
     return;
@@ -836,19 +864,18 @@ function announceCheckout(message, status = '', inPricing = true) {
   feedback.dataset.status = status;
 }
 
-function checkoutRequestId(pack) {
-  const key = 'santa-studio:checkout:' + pack;
-  let requestId = checkoutRequests.get(pack);
+function checkoutRequestId(key) {
+  let requestId = checkoutRequests.get(key);
   try { requestId ??= sessionStorage.getItem(key); } catch { /* Use memory when storage is unavailable. */ }
   if (!checkoutRequestPattern.test(requestId ?? '')) requestId = crypto.randomUUID();
-  checkoutRequests.set(pack, requestId);
+  checkoutRequests.set(key, requestId);
   try { sessionStorage.setItem(key, requestId); } catch { /* The request still has an in-memory ID. */ }
   return requestId;
 }
 
-function forgetCheckoutRequest(pack) {
-  checkoutRequests.delete(pack);
-  try { sessionStorage.removeItem('santa-studio:checkout:' + pack); } catch { /* Nothing else to clear. */ }
+function forgetCheckoutRequest(key) {
+  checkoutRequests.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* Nothing else to clear. */ }
 }
 
 function checkoutDestination(value) {
@@ -860,34 +887,40 @@ function checkoutDestination(value) {
   return url.href;
 }
 
-async function checkout(pack, inPricing = false) {
+async function checkout(pack, placement = 'editor') {
   if (openingCheckout) return;
+  const dialog = placement === 'credits' ? $('#photo-credits-dialog', dialogLayer) : null;
+  const returnTo = dialog ? '/' + slug + '?' + new URLSearchParams({ template: selected.id }) : '';
+  const key = 'santa-studio:checkout:' + pack + (returnTo ? ':' + returnTo : '');
   openingCheckout = true;
   syncPricing();
-  if (inPricing) {
-    $$('[data-plan-card]').forEach(card => card.classList.toggle('selected', card.dataset.planCard === pack));
+  const grid = dialog ? '#photo-credits-grid' : placement === 'pricing' ? '#pricing-grid' : '';
+  if (grid) {
+    $$(grid + ' [data-plan-card]').forEach(card => card.classList.toggle('selected', card.dataset.planCard === pack));
   }
   try {
     await initialSession;
+    if (dialog && !dialog.open) return;
     if (!checkoutPackAvailable(pack)) {
-      announceCheckout('Checkout is currently unavailable for this pack.', 'error', inPricing);
+      announceCheckout('Checkout is currently unavailable for this pack.', 'error', placement);
       return;
     }
     if (session.modes?.auth === 'google' && session.modes?.checkout !== 'demo' && !session.email) {
       location.assign(checkoutSignInLink(pack));
       return;
     }
-    const requestId = checkoutRequestId(pack);
-    announceCheckout('Opening checkout…', '', inPricing);
-    const data = await api('checkout', { pack, requestId });
+    const requestId = checkoutRequestId(key);
+    announceCheckout('Opening checkout…', '', placement);
+    const data = await api('checkout', { pack, requestId, ...(returnTo && { returnTo }) });
+    if (dialog && !dialog.open) return;
     if (data.checkoutUrl) {
       const destination = checkoutDestination(data.checkoutUrl);
-      forgetCheckoutRequest(pack);
+      forgetCheckoutRequest(key);
       location.assign(destination);
       return;
     }
-    forgetCheckoutRequest(pack);
-    announceCheckout('', '', inPricing);
+    forgetCheckoutRequest(key);
+    announceCheckout('', '', placement);
     if (!data.requiresConfirmation) return;
     const { pack: item } = data;
     const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(item.priceCents / 100);
@@ -900,19 +933,20 @@ async function checkout(pack, inPricing = false) {
       <button type="button" class="button primary" data-confirm="${item.id}">Confirm demo purchase</button></div>
       <p class="feedback" id="checkout-feedback" role="status"></p>
     </dialog>`;
-    const dialog = $('dialog', dialogLayer);
-    dialog.addEventListener('close', closeCheckout, { once: true });
-    dialog.addEventListener('cancel', closeCheckout, { once: true });
-    dialog.dataset.requestId = crypto.randomUUID();
-    dialog.dataset.inPricing = String(inPricing);
-    dialog.showModal();
+    const confirmation = $('dialog', dialogLayer);
+    confirmation.addEventListener('close', closeCheckout, { once: true });
+    confirmation.addEventListener('cancel', closeCheckout, { once: true });
+    confirmation.dataset.requestId = crypto.randomUUID();
+    confirmation.dataset.checkoutPlacement = placement === 'credits' ? 'editor' : placement;
+    confirmation.showModal();
   } catch (error) {
-    if (error.code === 'checkout_request_conflict') forgetCheckoutRequest(pack);
+    if (error.code === 'checkout_request_conflict') forgetCheckoutRequest(key);
+    if (dialog && !dialog.open) return;
     if (error.code === 'sign_in_required') {
       location.assign(checkoutSignInLink(pack));
       return;
     }
-    announceCheckout(error.message, 'error', inPricing);
+    announceCheckout(error.message, 'error', placement);
   } finally {
     openingCheckout = false;
     syncPricing();
@@ -921,13 +955,15 @@ async function checkout(pack, inPricing = false) {
 
 async function refreshCheckout() {
   const outcome = query.get('checkout');
+  const placement = tool ? 'editor' : 'pricing';
   if (outcome === 'cancelled') {
-    announceCheckout('Checkout was cancelled. You can start again whenever you’re ready.');
+    announceCheckout('Checkout was cancelled. You can start again whenever you’re ready.', '', placement);
     return;
   }
   const orderId = query.get('order');
   if (outcome !== 'returned' || !checkoutRequestPattern.test(orderId ?? '')) return;
-  announceCheckout('Checking payment confirmation…');
+  if (tool) $('.studio')?.scrollIntoView({ block: 'start' });
+  announceCheckout('Checking payment confirmation…', '', placement);
 
   for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
@@ -935,23 +971,23 @@ async function refreshCheckout() {
       setSession(order.session);
       if (order.status === 'paid') {
         const isTest = order.test === true || session?.modes?.checkout === 'test';
-        announceCheckout(isTest ? 'Test payment confirmed. Your test credits are ready.' : 'Payment confirmed. Your credits are ready.', 'success');
+        announceCheckout(isTest ? 'Test payment confirmed. Your test credits are ready.' : 'Payment confirmed. Your credits are ready.', 'success', placement);
         return;
       }
       if (order.status === 'expired' || order.status === 'cancelled') {
-        announceCheckout(order.status === 'expired' ? 'Checkout expired. Select Buy to start a new checkout.'
-          : 'Checkout was cancelled. You can start again whenever you’re ready.');
+        announceCheckout(order.status === 'expired' ? 'Checkout expired. Select a pack to start a new checkout.'
+          : 'Checkout was cancelled. You can start again whenever you’re ready.', '', placement);
         return;
       }
     } catch (error) {
       if (error.code === 'not_found' || error.code === 'sign_in_required') {
-        announceCheckout('Open this page with the same account or browser that started the checkout.', 'error');
+        announceCheckout('Open this page with the same account or browser that started the checkout.', 'error', placement);
         return;
       }
     }
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
-  announceCheckout('Payment confirmation is pending. Reload this page to check again.');
+  announceCheckout('Payment confirmation is pending. Reload this page to check again.', '', placement);
 }
 
 async function confirmCheckout(button) {
@@ -961,7 +997,7 @@ async function confirmCheckout(button) {
     const data = await api('checkout', { pack: button.dataset.confirm, confirm: true, requestId: dialog.dataset.requestId });
     setSession(data.session);
     closeCheckout();
-    announceCheckout('Demo purchase complete. Your credits are ready.', 'success', dialog.dataset.inPricing === 'true');
+    announceCheckout('Demo purchase complete. Your credits are ready.', 'success', dialog.dataset.checkoutPlacement);
     $('#inline-actions')?.replaceChildren();
   } catch (error) {
     $('#checkout-feedback').textContent = error.message;
@@ -1060,7 +1096,8 @@ app.addEventListener('click', async event => {
     activeRequestId = undefined;
     showFiles();
   }
-  if (data.buy) void checkout(data.buy === 'video' && getQuality() === '720p' ? 'video-hd' : data.buy, Boolean(button.closest('#pricing')));
+  if (data.buy) void checkout(data.buy === 'video' && getQuality() === '720p' ? 'video-hd' : data.buy,
+    button.closest('#pricing') ? 'pricing' : 'editor');
   if (data.logout !== undefined) {
     try {
       setSession(await api('logout', {}));
@@ -1108,7 +1145,8 @@ app.addEventListener('click', async event => {
 
 dialogLayer.addEventListener('click', event => {
   const button = event.target.closest('button');
-  if (button?.hasAttribute('data-close')) closeCheckout();
+  if (button?.hasAttribute('data-close')) button.closest('dialog')?.close();
+  if (button?.dataset.buy) void checkout(button.dataset.buy, 'credits');
   if (button?.dataset.confirm) void confirmCheckout(button);
 });
 

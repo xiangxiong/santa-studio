@@ -1,3 +1,4 @@
+import { categories, tools } from '../public/catalog.js';
 import { HttpError, readText } from './http.mjs';
 import { accountWallet } from './identities.mjs';
 import { callProvider, providerUrl } from './providers.mjs';
@@ -6,6 +7,29 @@ const orderIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const day = 86_400_000;
 const duplicateWaits = [0, 50, 125, 250, 500, 750, 1000, 1500, 2000];
 const waffoProviders = { test: 'waffo-test', live: 'waffo-live' };
+const homeStyles = categories.flatMap(category => category.styles);
+const imageEditorStyles = new Map([
+  ['/', homeStyles],
+  ...tools.filter(tool => tool.kind !== 'video').map(tool => [
+    '/' + tool.slug, tool.styles ?? homeStyles.filter(style => style.kind === tool.kind),
+  ]),
+]);
+
+function editorReturnPath(value) {
+  const base = 'https://studio.invalid';
+  if (typeof value !== 'string' || value.length > 512 || !/^\/(?!\/)/.test(value) || /[\\\x00-\x20\x7f]/.test(value)) {
+    return '/pricing';
+  }
+  const path = value.split(/[?#]/, 1)[0];
+  const styles = imageEditorStyles.get(path);
+  const target = new URL(value, base);
+  if (target.origin !== base || !styles) return '/pricing';
+
+  const templates = target.searchParams.getAll('template');
+  const [template] = templates;
+  const validTemplate = templates.length === 1 && styles.some(style => style.id === template);
+  return path + (validTemplate ? '?template=' + encodeURIComponent(template) : '');
+}
 
 async function orderForRequest(db, { walletId, requestId, pack, provider, productId = null, storeId = null }) {
   const order = await db.prepare(`
@@ -34,7 +58,7 @@ function validateCheckoutRetry(order, pack) {
   }
 }
 
-async function hostedCheckout(db, order, pack, config) {
+async function hostedCheckout(db, order, pack, config, returnTo = '/pricing') {
   const token = crypto.randomUUID();
   // The upstream client reuses the order ID as its idempotency key. The database lease
   // also prevents separate Worker isolates from calling it for the same order at once.
@@ -63,7 +87,10 @@ async function hostedCheckout(db, order, pack, config) {
   if (!claimed) throw new HttpError(409, 'checkout_in_progress', 'Checkout is being prepared. Please retry shortly.');
 
   try {
-    const returnUrl = config.publicOrigin + (isWaffo ? '/pricing' : '/') + '?checkout=returned&order=' + order.id;
+    const callback = new URL(isWaffo ? returnTo : '/', config.publicOrigin);
+    callback.searchParams.set('checkout', 'returned');
+    callback.searchParams.set('order', order.id);
+    const returnUrl = callback.href;
     let upstream;
     if (isWaffo) {
       upstream = await config.waffo.createCheckout({
@@ -194,7 +221,8 @@ export async function checkout(db, session, input, config) {
     if (order.product_id !== productId || order.store_id !== config.waffoStoreId) {
       throw new HttpError(409, 'checkout_request_conflict', 'Start a new checkout for this pack.');
     }
-    return { demo: false, ...await hostedCheckout(db, order, pack, config) };
+    const returnTo = pack.creditKind === 'image' ? editorReturnPath(input.returnTo) : '/pricing';
+    return { demo: false, ...await hostedCheckout(db, order, pack, config, returnTo) };
   }
 
   if (config.adapters.checkout) {

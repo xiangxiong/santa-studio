@@ -364,6 +364,23 @@ textarea { resize: vertical; }
 .checkout-dialog h2 { font: 700 29px/1.15 var(--serif); margin: 0 24px 8px 0; }
 .checkout-dialog .eyebrow { color: #916928; }
 .close-dialog { position: absolute; right: 12px; top: 10px; border: 0; background: #edf4ef; border-radius: 50%; width: 30px; height: 30px; font-size: 20px; line-height: 1; }
+.photo-credits-dialog {
+  width: min(1080px, calc(100% - 32px)); max-width: none; max-height: calc(100% - 32px);
+  padding: 0; background: #f4f8f5; overflow: auto; overscroll-behavior: contain;
+}
+.photo-credits-header {
+  position: sticky; z-index: 1; top: 0;
+  background: #f4f8f5; padding: 24px 64px 16px 24px;
+}
+.photo-credits-dialog h2 { font-size: clamp(25px, 4vw, 37px); margin: 0; }
+.photo-credits-header p { margin: 6px 0 0; }
+.photo-credits-header .feedback:empty { display: none; }
+.photo-credits-header .close-dialog { top: 17px; right: 16px; width: 44px; height: 44px; }
+.photo-credits-dialog .pricing-grid { padding: 0 24px; }
+.photo-credits-dialog .price-card { display: flex; flex-direction: column; }
+.photo-credits-dialog .price-tag { align-self: flex-start; }
+.photo-credits-dialog .price-actions { margin-top: auto; }
+.photo-credits-footer { display: flex; justify-content: center; padding: 16px 24px 22px; }
 .support-shell, .auth-shell { width: min(720px, calc(100% - 40px)); margin: auto; padding: 29px 0 50px; }
 .auth-shell { min-height: 608px; }
 .auth-card h1, .support-card h1 { font-size: 54px; margin-bottom: 20px; }

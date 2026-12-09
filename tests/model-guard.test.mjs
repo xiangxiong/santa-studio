@@ -706,9 +706,11 @@ test('checkout and support use the same Google account wallet across email chang
     adapters: { image: {}, checkout: { url: adapterUrl, timeoutMs: 10_000 } },
     packs: { [pack.id]: pack },
   };
-  const input = { pack: pack.id, requestId: randomUUID() };
+  const input = { pack: pack.id, requestId: randomUUID(), returnTo: '/ai-christmas-family-photo?template=family-of-3' };
   const order = await checkout(db, googleSession, input, config);
   assert.equal(order.checkoutUrl, checkoutUrl);
+  const genericReturn = JSON.parse(mockedFetch.mock.calls[0].arguments[1].body).returnUrl;
+  assert.equal(genericReturn, origin + '/?checkout=returned&order=' + order.orderId);
   assert.deepEqual(await checkout(db, updatedGoogleSession, input, config), order);
   assert.equal(mockedFetch.mock.callCount(), 1);
   assert.deepEqual(await checkoutStatus(db, updatedGoogleSession, order.orderId), { status: 'pending' });
@@ -822,8 +824,17 @@ test('Waffo checkout binds three hosted photo packs to Google and settles each m
   assert.equal(await testCheckoutCredits(db, updatedGoogleSession), 3);
   assert.equal((await balance(db, updatedGoogleSession, production)).familyBalance.credits, 0);
 
-  const liveOrder = await checkout(db, googleSession, input, production);
+  const liveOrder = await checkout(db, googleSession, {
+    ...input, returnTo: '/ai-christmas-family-photo?template=family-of-3&checkout=cancelled&order=spoofed#studio',
+  }, production);
   assert.notEqual(liveOrder.orderId, testOrder.orderId);
+  assert.equal(hostedOrigins.at(-1)[1].returnUrl,
+    origin + '/ai-christmas-family-photo?template=family-of-3&checkout=returned&order=' + liveOrder.orderId);
+  const createdCount = hostedOrigins.length;
+  assert.deepEqual(await checkout(db, updatedGoogleSession, {
+    ...input, returnTo: '/?template=solo-portrait',
+  }, production), liveOrder);
+  assert.equal(hostedOrigins.length, createdCount);
   const livePayment = { ...paid, orderId: liveOrder.orderId };
   await assert.rejects(deliver(testConfig, livePayment), { code: 'invalid_payment' });
   await Promise.all([deliver(production, livePayment), deliver(production, livePayment)]);
@@ -832,12 +843,17 @@ test('Waffo checkout binds three hosted photo packs to Google and settles each m
   assert.equal(await testCheckoutCredits(db, otherGoogleSession), 0);
   assert.equal(sql.prepare('SELECT COUNT(*) AS total FROM credits').get().total, 2);
 
-  for (const pack of ['photo-1', 'photo-12']) {
-    const order = await checkout(db, googleSession, { pack, requestId: randomUUID() }, production);
-    const { orderId, productId, amountCents } = hostedOrigins.at(-1)[1];
+  const editorReturns = {
+    'photo-1': '/?template=solo-portrait',
+    'photo-12': '/christmas-anime-pfp?template=pfp-snowy-anime-girl',
+  };
+  for (const [pack, editor] of Object.entries(editorReturns)) {
+    const order = await checkout(db, googleSession, { pack, requestId: randomUUID(), returnTo: editor }, production);
+    const { orderId, productId, amountCents, returnUrl } = hostedOrigins.at(-1)[1];
     assert.equal(orderId, order.orderId);
     assert.equal(productId, products[pack]);
     assert.equal(amountCents, pack === 'photo-1' ? 199 : 990);
+    assert.equal(returnUrl, origin + editor + '&checkout=returned&order=' + orderId);
     await assert.rejects(deliver(production, { ...livePayment, orderId, productId, amountCents }), { code: 'invalid_payment' });
     const providerOrderId = 'ORD_' + (pack === 'photo-1' ? 'B' : 'C').repeat(22);
     const otherPackPayment = { ...livePayment, orderId, productId, amountCents, providerOrderId };
@@ -849,6 +865,19 @@ test('Waffo checkout binds three hosted photo packs to Google and settles each m
   sql.prepare('UPDATE checkout_orders SET checkout_expires_at = 0 WHERE id = ?').run(unpaidOrder.orderId);
   assert.deepEqual(await checkoutStatus(db, googleSession, unpaidOrder.orderId), { status: 'expired' });
   assert.equal((await balance(db, googleSession, production)).familyBalance.credits, 16);
+
+  for (const returnTo of [
+    'https://other.example/ai-christmas-family-photo', '//other.example', '/\\other.example',
+    '/admin/family-review', '/santa-video-maker', '/unknown/../ai-christmas-family-photo',
+  ]) {
+    const order = await checkout(db, googleSession, { pack: 'photo-3', requestId: randomUUID(), returnTo }, production);
+    assert.equal(hostedOrigins.at(-1)[1].returnUrl, origin + '/pricing?checkout=returned&order=' + order.orderId);
+  }
+  const invalidTemplate = await checkout(db, googleSession, {
+    pack: 'photo-3', requestId: randomUUID(), returnTo: '/christmas-anime-pfp?template=family-of-3',
+  }, production);
+  assert.equal(hostedOrigins.at(-1)[1].returnUrl,
+    origin + '/christmas-anime-pfp?checkout=returned&order=' + invalidTemplate.orderId);
 });
 
 test('Kie failures release the reservation and repeated requests never recreate an ambiguous or failed task', sqliteRequired, async (t) => {

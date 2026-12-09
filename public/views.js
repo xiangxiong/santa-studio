@@ -394,21 +394,37 @@ function process() {
   </div></section>`;
 }
 
+function photoPackCards(selectedPack) {
+  return packs.map(p => `<article class="price-card ${p.id === selectedPack ? 'selected' : ''}" data-plan-card="${p.id}">
+        <span class="price-tag">${p.tag}</span><h3>${p.title}</h3>
+        <p>Use with supported styles, including family photos and Solo Portrait.</p><p class="price">${p.price}</p>
+        <p class="minor">${p.title.toLowerCase()} · fixed 2K</p>
+        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Combine up to 4 photos in supported family styles</li><li>Failed generations refund credits</li><li>Credits valid for 365 days</li></ul>
+        <div class="price-actions"><button class="button primary" type="button" data-buy="${p.id}" aria-label="Buy ${p.title}" disabled>Buy</button></div>
+      </article>`).join('');
+}
+
+export function photoCreditsDialog(selectedPack = 'photo-3') {
+  return `<dialog id="photo-credits-dialog" class="checkout-dialog photo-credits-dialog" aria-labelledby="photo-credits-title">
+    <header class="photo-credits-header">
+      <button type="button" class="close-dialog" data-close aria-label="Close photo packs" autofocus>×</button>
+      <h2 id="photo-credits-title">You’re out of photo credits</h2>
+      <p>Choose a photo pack to keep generating.</p>
+      <p id="photo-credits-availability" class="minor" role="status" hidden></p>
+      <p id="photo-credits-feedback" class="feedback" role="status"></p>
+    </header>
+    <div id="photo-credits-grid" class="pricing-grid">${photoPackCards(selectedPack)}</div>
+    <footer class="photo-credits-footer"><button class="button secondary" type="button" data-close>Not now</button></footer>
+  </dialog>`;
+}
+
 function pricing(selectedPack = 'photo-3') {
   return `<section id="pricing" class="content-section pricing">
     <h2>One-time holiday photo packs</h2>
     <p>Buy credits for supported live Christmas photo styles.</p>
     <p id="pricing-unavailable" class="minor" role="status">Checking checkout availability…</p>
     <p id="pricing-feedback" class="feedback" role="status" aria-live="polite"></p>
-    <div id="pricing-grid" class="pricing-grid">
-      ${packs.map(p => `<article class="price-card ${p.id === selectedPack ? 'selected' : ''}" data-plan-card="${p.id}">
-        <span class="price-tag">${p.tag}</span><h3>${p.title}</h3>
-        <p>Use with supported styles, including family photos and Solo Portrait.</p><p class="price">${p.price}</p>
-        <p class="minor">${p.title.toLowerCase()} · fixed 2K</p>
-        <ul><li>${p.qty} watermark-free 2K ${p.qty === 1 ? 'photo' : 'photos'}</li><li>Combine up to 4 photos in supported family styles</li><li>Failed generations refund credits</li><li>Credits valid for 365 days</li></ul>
-        <div class="price-actions"><button class="button primary" type="button" data-buy="${p.id}" aria-label="Buy ${p.title}" disabled>Buy</button></div>
-      </article>`).join('')}
-    </div>
+    <div id="pricing-grid" class="pricing-grid">${photoPackCards(selectedPack)}</div>
     <p class="minor">One-time payment. <a href="/refunds">Refund policy</a> · <a href="/models">AI model disclosures</a></p>
   </section>`;
 }
